@@ -2,7 +2,7 @@
 # oven/bun tags name the Bun in package.json's packageManager, and the node tag names the major
 # in .nvmrc. tests/scripts/docker-pins.test.ts and tests/node-pins.test.ts fail CI when they
 # differ, and read only the forms this file uses today.
-FROM oven/bun:1.4.4 AS bun
+FROM oven/bun:1.4.5 AS bun
 
 # Vite needs a real Node: under the oven/bun image's node symlink it emits a different chunk.
 FROM node:26-slim AS build
@@ -13,7 +13,7 @@ RUN bun install --frozen-lockfile
 COPY . .
 RUN bun run pregen && bun run build
 
-FROM oven/bun:1.4.4-slim
+FROM oven/bun:1.4.5-slim
 WORKDIR /app
 ENV NODE_ENV=production
 # This upgrade applies Debian fixes newer than the base image. BuildKit reuses a cached layer,
