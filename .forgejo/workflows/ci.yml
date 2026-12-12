@@ -58,9 +58,10 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - run: bun install --frozen-lockfile
       - run: bun run prepare
-      # #185: an Ubuntu mirror once served a 404 for a package its index named, and once timed
-      # out on `apt-get update`, so the apt half gets 3 tries 30 s apart. The browser download
-      # stays out of the loop: Playwright already retries it up to 5 times.
+      # #185: security.ubuntu.com once served a 404 for a package its index named, and
+      # archive.ubuntu.com once timed out on `apt-get update`, so the apt half gets 3 tries
+      # 30 s apart. The browser download stays out of the loop: Playwright already tries it up
+      # to 5 times.
       - name: Install Chromium system libraries
         run: |
           for attempt in 1 2 3; do
