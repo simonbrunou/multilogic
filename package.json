@@ -39,7 +39,7 @@
 		"fallow": "^3.57.0",
 		"fast-check": "^4.11.0",
 		"playwright": "^1.66.0",
-		"svelte": "^5.60.2",
+		"svelte": "^5.61.0",
 		"svelte-check": "^4.8.0",
 		"typescript": "^6.0.3",
 		"typescript-eslint": "^8.75.0",
