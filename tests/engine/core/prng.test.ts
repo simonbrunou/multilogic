@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { createPrng } from '../../../src/engine/core/prng';
 
 describe('createPrng', () => {
@@ -44,8 +44,8 @@ describe('createPrng', () => {
     expect([...s1].sort((x, y) => x - y)).toEqual(base);
   });
 
-  it('property: numeric seeds are also deterministic', () => {
-    fc.assert(fc.property(fc.integer(), (seed) => {
+  it('property: numeric seeds are also deterministic', async () => {
+    await fc.assert(fc.property(fc.integer(), (seed) => {
       const x = createPrng(seed).next();
       const y = createPrng(seed).next();
       return x === y;
