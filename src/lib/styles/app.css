@@ -1,9 +1,9 @@
 /*
  * Design tokens — the single source of truth for color across the app.
  *
- * Strategy: Restrained (product register). Neutrals are tinted toward the brand hue
- * rather than pure gray, one blue accent carries primary actions / links / givens,
- * and semantic colors (danger, success, warning) mean the same thing on every screen.
+ * The homepage uses a violet accent for actions and links, with one tint per puzzle.
+ * The shared --accent token stays blue. Semantic colors (danger, success, warning)
+ * mean the same thing on every screen.
  * Colors are OKLCH so light/dark steps stay perceptually even. No #fff / #000 anywhere.
  *
  * Dark mode flips the same token names under [data-theme="dark"], so components never
@@ -49,6 +49,28 @@
   --cell-block: oklch(32% 0.012 var(--hue));
   --cell-block-text: oklch(94% 0.006 var(--hue));
   --given-bg: oklch(94% 0.006 var(--hue)); /* Yakuso given tiles */
+
+  /* Puzzle gallery */
+  --gallery-ink: oklch(24.50% 0.0302 289.7);
+  --gallery-paper: oklch(99.10% 0.0041 91.4);
+  --gallery-accent: oklch(51.07% 0.2188 287.7);
+  --gallery-border: oklch(92.26% 0.0046 78.3);
+  --gallery-panel: oklch(91.97% 0.0439 297.0);
+  --gallery-secondary: oklch(39.88% 0.0505 294.7);
+  --gallery-action: oklch(51.81% 0.2245 287.0);
+  --gallery-action-hover: oklch(44.46% 0.2117 287.2);
+  --gallery-action-text: oklch(99.27% 0.0041 301.4);
+  --gallery-dot: oklch(69.14% 0.1203 297.2);
+  --gallery-art-ink: oklch(26.08% 0.0372 290.5);
+  --gallery-art-cell: oklch(99.42% 0.0069 88.6);
+  --gallery-grid: oklch(64.08% 0.1757 293.8 / 16%);
+  --gallery-card-mix: 60%;
+  --gallery-card-base: var(--gallery-art-cell);
+  --gallery-sudoku: oklch(74.05% 0.1483 293.5);
+  --gallery-tectonic: oklch(80.88% 0.1079 167.1);
+  --gallery-kakuro: oklch(81.36% 0.1287 59.6);
+  --gallery-grecolatin: oklch(80.55% 0.1038 246.8);
+  --gallery-yakuso: oklch(78.67% 0.1319 3.1);
 }
 
 :root[data-theme='dark'] {
@@ -83,6 +105,15 @@
   --cell-block: oklch(38% 0.014 var(--hue));
   --cell-block-text: oklch(94% 0.006 var(--hue));
   --given-bg: oklch(30% 0.014 var(--hue));
+
+  --gallery-ink: var(--text);
+  --gallery-paper: var(--bg);
+  --gallery-accent: oklch(80.46% 0.1101 295.0);
+  --gallery-border: var(--border);
+  --gallery-panel: oklch(31.34% 0.0568 294.4);
+  --gallery-secondary: oklch(90.45% 0.0346 298.5);
+  --gallery-card-mix: 77%;
+  --gallery-card-base: var(--bg);
 }
 
 html,

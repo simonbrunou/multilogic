@@ -7,10 +7,11 @@ export function isDifficulty(s: string): s is Difficulty {
   return (DIFFICULTIES as readonly string[]).includes(s);
 }
 
-export type PuzzleType = 'sudoku' | 'tectonic' | 'kakuro' | 'grecolatin' | 'yakuso';
+export const PUZZLE_TYPES = ['sudoku', 'tectonic', 'kakuro', 'grecolatin', 'yakuso'] as const;
+export type PuzzleType = (typeof PUZZLE_TYPES)[number];
 
 /** Minimal structural subset of AbortSignal the engine relies on (keeps the engine DOM-free). */
-export interface AbortLike {
+interface AbortLike {
   readonly aborted: boolean;
   throwIfAborted?(): void;
 }
@@ -38,7 +39,7 @@ export interface SolveResult<Solution> {
   solution: Solution | null;
 }
 
-export interface PuzzleBase<Instance, State, Move, Solution = unknown> {
+interface PuzzleBase<Instance, State, Move, Solution = unknown> {
   type: PuzzleType;
   generate(args: GenArgs): Promise<GenResult<Instance, Solution>>;
   validateMove(instance: Instance, state: State, move: Move): MoveResult;
