@@ -1,15 +1,13 @@
 import { onMount } from 'svelte';
 import { SvelteDate } from 'svelte/reactivity';
-import { todayISO } from './daily';
+import { dailySlot, todayISO } from './daily';
 import { createStorage } from './storage';
-import type { PuzzleType } from '../engine/core/types';
-
-export const puzzles: PuzzleType[] = ['sudoku', 'tectonic', 'kakuro', 'grecolatin', 'yakuso'];
+import { PUZZLE_TYPES, type PuzzleType } from '../engine/core/types';
 
 function solvedToday(date: string): PuzzleType[] {
   try {
     const storage = createStorage(localStorage);
-    return puzzles.filter((id) => storage.loadGame(`daily:${id}:${date}`)?.solved);
+    return PUZZLE_TYPES.filter((id) => storage.loadGame(dailySlot(id, date))?.solved);
   } catch {
     // Browsers can deny access to local storage.
     return [];

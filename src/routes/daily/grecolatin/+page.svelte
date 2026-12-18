@@ -4,7 +4,7 @@
   import { generateInstance } from '#lib/load-instance.js';
   import { createStorage } from '#lib/storage.js';
   import { getModule } from '../../../engine/puzzles/registry';
-  import { dailySeed, todayISO } from '#lib/daily.js';
+  import { dailySeed, dailySlot, todayISO } from '#lib/daily.js';
   import { shareText, encodeShare, decodeShare } from '#lib/share.js';
   import GrecoBoard from '#lib/components/GrecoBoard.svelte';
   import TimerView from '#lib/components/TimerView.svelte';
@@ -21,7 +21,7 @@
   let currentInstanceStr = '';
   let currentTransport: Transport | null = null;
   const storage = typeof localStorage !== 'undefined' ? createStorage(localStorage) : null;
-  const slot = $derived(`daily:grecolatin:${date}`);
+  const slot = $derived(dailySlot('grecolatin', date));
   // Whether this daily's solve has been counted, so resuming a finished daily never re-records it.
   let recorded = false;
 
@@ -84,7 +84,7 @@
   onMount(async () => {
     date = resolveDate();
     storage?.pruneDailies([todayISO(new Date()), date]);
-    const saved = storage?.loadGame<SavedGreco>(`daily:grecolatin:${date}`);
+    const saved = storage?.loadGame<SavedGreco>(slot);
     if (saved && saved.instance && resume(saved)) return;
     loading = true;
     error = null;

@@ -7,7 +7,8 @@ export function isDifficulty(s: string): s is Difficulty {
   return (DIFFICULTIES as readonly string[]).includes(s);
 }
 
-export type PuzzleType = 'sudoku' | 'tectonic' | 'kakuro' | 'grecolatin' | 'yakuso';
+export const PUZZLE_TYPES = ['sudoku', 'tectonic', 'kakuro', 'grecolatin', 'yakuso'] as const;
+export type PuzzleType = (typeof PUZZLE_TYPES)[number];
 
 /** Minimal structural subset of AbortSignal the engine relies on (keeps the engine DOM-free). */
 export interface AbortLike {

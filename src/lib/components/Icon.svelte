@@ -13,6 +13,6 @@
 </script>
 
 <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
-  stroke-width={name === 'stats' ? 3 : 2} stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+  stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
   <path d={paths[name]} />
 </svg>

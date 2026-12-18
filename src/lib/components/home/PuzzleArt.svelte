@@ -18,31 +18,31 @@
 <svg viewBox="0 0 124 124" aria-hidden="true" fill="none" stroke="currentColor"
   stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
   <rect x="17" y="19" width="94" height="94" rx="8" fill="currentColor" />
-  <rect x="14" y="14" width="94" height="94" rx="8" fill="var(--cell)" />
+  <rect x="14" y="14" width="94" height="94" rx="8" fill="var(--gallery-art-cell)" />
   {#each diagram.cells as value, index (index)}
     {@const x = 30 + 31 * (index % 3)}
     {@const y = 30 + 31 * Math.floor(index / 3)}
-    {@const clue = puzzle === 'kakuro' && (index < 3 || index % 3 === 0)}
-    {@const dark = clue || (puzzle === 'yakuso' && index >= 6)}
-    {#if dark || diagram.highlighted.includes(index)}
+    {@const isKakuroClue = puzzle === 'kakuro' && (index < 3 || index % 3 === 0)}
+    {@const isBlocked = isKakuroClue || (puzzle === 'yakuso' && index >= 6)}
+    {#if isBlocked || diagram.highlighted.includes(index)}
       <rect x={x - 15} y={y - 15} width="30" height="30" stroke="none"
-        rx={!dark && [0, 2, 6, 8].includes(index) ? 6 : 1}
-        fill={dark ? 'currentColor' : 'var(--tile)'} />
+        rx={!isBlocked && [0, 2, 6, 8].includes(index) ? 6 : 1}
+        fill={isBlocked ? 'currentColor' : 'var(--tile)'} />
     {/if}
-    {#if clue && value}
-      <path d="M{x - 15} {y - 15}l30 30" stroke="var(--cell)" stroke-width="1.5" />
+    {#if isKakuroClue && value}
+      <path d="M{x - 15} {y - 15}l30 30" stroke="var(--gallery-art-cell)" stroke-width="1.5" />
       <text x={x + (index < 3 ? -6 : 6)} y={y + (index < 3 ? 10 : -3)}
-        font-size="11" fill="var(--cell)">{value}</text>
+        font-size="11" fill="var(--gallery-art-cell)">{value}</text>
     {:else if value}
       <text {x} y={y + 7} font-size={puzzle === 'grecolatin' ? 16 : 21}
-        fill={dark ? 'var(--cell)' : 'currentColor'}>{value}</text>
+        fill={isBlocked ? 'var(--gallery-art-cell)' : 'currentColor'}>{value}</text>
     {/if}
   {/each}
   <path d="M45.5 15v92M76.5 15v92M15 45.5h92M15 76.5h92" stroke-width={puzzle === 'tectonic' ? 0.9 : 2} />
   {#if puzzle === 'tectonic'}
     <path d="M76.5 15v61H108M46 46h30M46 46v30H14" stroke-width="4" />
   {:else if puzzle === 'yakuso'}
-    <path d="M46 79v27m31-27v27" stroke="var(--cell)" stroke-width="1.5" />
+    <path d="M46 79v27m31-27v27" stroke="var(--gallery-art-cell)" stroke-width="1.5" />
   {/if}
   <rect x="14" y="14" width="94" height="94" rx="8" />
 </svg>
@@ -51,8 +51,7 @@
   svg {
     display: block;
     width: 100%;
-    color: #242135;
-    --cell: #fffdf8;
+    color: var(--gallery-art-ink);
   }
   text {
     stroke: none;

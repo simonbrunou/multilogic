@@ -1,6 +1,7 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
-  import { dailyProgress, puzzles } from '#lib/daily-progress.svelte.js';
+  import { PUZZLE_TYPES } from '../engine/core/types';
+  import { dailyProgress } from '#lib/daily-progress.svelte.js';
   import { locale, puzzleTypeLabel, t } from '#lib/i18n/index.js';
   import LanguageSwitcher from '#lib/components/LanguageSwitcher.svelte';
   import Icon from '#lib/components/Icon.svelte';
@@ -14,7 +15,7 @@
   }));
 
   function surprise() {
-    const puzzle = puzzles[Math.floor(Math.random() * puzzles.length)];
+    const puzzle = PUZZLE_TYPES[Math.floor(Math.random() * PUZZLE_TYPES.length)];
     void goto(`/play/${puzzle}`);
   }
 </script>
@@ -31,9 +32,9 @@
         </svg>
         Multilogic
       </a>
-      <nav class="links" aria-label={t('home.more')}>
+      <nav class="links" aria-label={t('home.mainNav')}>
         <a href="/" aria-current="page"><Icon name="grid" size={17} />{t('home.puzzles')}</a>
-        <a href="/daily"><Icon name="calendar" size={19} />{t('home.dailyLink')}</a>
+        <a href="/daily"><Icon name="calendar" size={19} />{t('home.dailyNav')}</a>
         <a href="/stats"><Icon name="stats" size={18} />{t('home.stats')}</a>
       </nav>
       <div class="tools">
@@ -48,17 +49,17 @@
   <main class="wrap">
     <section class="banner" aria-labelledby="daily">
       <time datetime={progress.date}><Icon name="calendar" size={19} /><span>{today}</span></time>
-      <h1 id="daily">{t('home.daily')}</h1>
+      <h1 id="daily">{t('home.dailyHeading')}</h1>
       <p>{t('home.dailyIntro')}</p>
       <div class="launch">
         <a class="start" href="/daily">{t('home.dailyAction')}<Icon name="arrow" /></a>
         <div class="progress">
           <div class="dots" aria-hidden="true">
-            {#each puzzles as puzzle (puzzle)}
+            {#each PUZZLE_TYPES as puzzle (puzzle)}
               <span class={{ done: progress.solved.includes(puzzle) }}></span>
             {/each}
           </div>
-          {t('home.progress', { count: progress.solved.length, total: puzzles.length })}
+          {t('home.progress', { count: progress.solved.length, total: PUZZLE_TYPES.length })}
         </div>
       </div>
       <img src={calendar} alt="" />
@@ -69,7 +70,7 @@
       <button onclick={surprise}><Icon name="shuffle" size={19} />{t('home.surprise')}</button>
     </div>
     <nav class="games" aria-label={t('home.playHeading')}>
-      {#each puzzles as puzzle (puzzle)}
+      {#each PUZZLE_TYPES as puzzle (puzzle)}
         <a href="/play/{puzzle}" data-puzzle={puzzle} title={t(`rules.${puzzle}`)}>
           <div class="drawing"><PuzzleArt {puzzle} /></div>
           <div class="caption"><strong>{puzzleTypeLabel(puzzle)}</strong><Icon name="arrow" size={21} /></div>
@@ -90,36 +91,19 @@
 
   :global(body:has(.home)) { margin: 0; }
   .home {
-    --ink: #201e2e;
-    --paper: #fdfcf9;
-    --purple: #6740d9;
-    --line: #e7e5e2;
-    --panel: #e7dfff;
-    --secondary: #494260;
-    --action: #6841df;
-    --ring: #6740d9;
-    color: var(--ink);
-    background: var(--paper);
+    color: var(--gallery-ink);
+    background: var(--gallery-paper);
     min-height: 100svh;
     padding-bottom: 48px;
     font: 500 1rem/1.45 'DM Sans', system-ui, sans-serif;
     letter-spacing: -0.015em;
-  }
-  :global([data-theme='dark']) .home {
-    --ink: var(--text);
-    --paper: var(--bg);
-    --purple: #c4b1ff;
-    --line: var(--border);
-    --panel: #332b4b;
-    --secondary: #e2dbf4;
-    --ring: #c4b1ff;
   }
   .home, .home * { box-sizing: border-box; }
   h1, h2, p { margin: 0; }
   h1, h2 { line-height: 1.08; letter-spacing: -0.045em; }
   a { color: inherit; text-decoration: none; }
   .wrap { width: min(1120px, 88%); margin-inline: auto; }
-  header { border-bottom: 1px solid var(--line); }
+  header { border-bottom: 1px solid var(--gallery-border); }
   header .wrap, .links, .tools, header a, .launch, .start, .section-title,
   button, .caption, .progress, .dots, time {
     display: flex;
@@ -127,7 +111,7 @@
   }
   header .wrap { min-height: 84px; justify-content: space-between; gap: 20px; }
   .wordmark { font-weight: 880; font-size: 1.8125rem; letter-spacing: -0.059em; gap: 10px; }
-  .wordmark svg { color: var(--purple); }
+  .wordmark svg { color: var(--gallery-accent); }
   .links { gap: clamp(20px, 3vw, 44px); margin-right: 5%; align-self: stretch; }
   .links a { position: relative; gap: 8px; font-weight: 650; min-height: 44px; height: 100%; }
   .links a[aria-current]::after {
@@ -139,10 +123,10 @@
     background: currentColor;
     border-radius: 2px;
   }
-  .links a:is([aria-current], :hover), .tools a:hover { color: var(--purple); }
+  .links a:is([aria-current], :hover), .tools a:hover { color: var(--gallery-accent); }
   .tools { gap: 16px; }
   .tools a { min-height: 44px; min-width: 44px; justify-content: space-between; }
-  .tools a::before { content: ''; height: 23px; width: 1px; background: var(--line); }
+  .tools a::before { content: ''; height: 23px; width: 1px; background: var(--gallery-border); }
 
   .banner {
     position: relative;
@@ -151,19 +135,19 @@
     margin-top: clamp(28px, 3vw, 46px);
     padding: clamp(36px, 3.65vw, 54px) 5%;
     border-radius: 28px;
-    background: var(--panel);
+    background: var(--gallery-panel);
   }
   .banner::before {
     content: '';
     position: absolute;
     inset: 0;
     z-index: -2;
-    background-image: linear-gradient(90deg, #9472eb28 1px, transparent 1px),
-                      linear-gradient(#9472eb28 1px, transparent 1px);
+    background-image: linear-gradient(90deg, var(--gallery-grid) 1px, transparent 1px),
+                      linear-gradient(var(--gallery-grid) 1px, transparent 1px);
     background-size: 36px 36px;
-    mask-image: linear-gradient(90deg, transparent 27%, black 84%);
+    mask-image: linear-gradient(90deg, transparent 27%, currentColor 84%);
   }
-  time { font-weight: 700; gap: 9px; color: var(--purple); }
+  time { font-weight: 700; gap: 9px; color: var(--gallery-accent); }
   time span::first-letter { text-transform: uppercase; }
   h1 {
     font-size: clamp(2.5rem, 4.55vw, 3.9375rem);
@@ -171,7 +155,7 @@
     font-weight: 830;
     letter-spacing: -0.057em;
   }
-  .banner p { max-width: 55%; font-size: clamp(1rem, 1.54vw, 1.25rem); color: var(--secondary); }
+  .banner p { max-width: 55%; font-size: clamp(1rem, 1.54vw, 1.25rem); color: var(--gallery-secondary); }
   .banner img {
     position: absolute;
     width: 44%;
@@ -184,8 +168,8 @@
   .launch { gap: 26px; margin-top: 30px; }
   .start {
     gap: 16px;
-    background: var(--action);
-    color: #fff;
+    background: var(--gallery-action);
+    color: var(--gallery-action-text);
     font-size: 1.0625rem;
     font-weight: 720;
     border-radius: 14px;
@@ -193,11 +177,11 @@
     padding: 0 25px;
     justify-content: center;
   }
-  .start:hover { background: #552bbf; }
-  .progress { gap: 11px; color: var(--secondary); font-size: 0.875rem; font-weight: 650; }
+  .start:hover { background: var(--gallery-action-hover); }
+  .progress { gap: 11px; color: var(--gallery-secondary); font-size: 0.875rem; font-weight: 650; }
   .dots { gap: 5px; }
-  .dots span { width: 12px; height: 12px; border-radius: 50%; border: 1.7px solid #a48bdd; }
-  .dots .done { background: var(--purple); border-color: var(--purple); }
+  .dots span { width: 12px; height: 12px; border-radius: 50%; border: 1.7px solid var(--gallery-dot); }
+  .dots .done { background: var(--gallery-accent); border-color: var(--gallery-accent); }
 
   .section-title { margin: 36px 0 18px; justify-content: space-between; }
   h2 { font-size: 2.0625rem; font-weight: 810; }
@@ -206,7 +190,7 @@
     background: none;
     cursor: pointer;
     gap: 9px;
-    color: var(--purple);
+    color: var(--gallery-accent);
     padding: 0 1px;
     min-height: 44px;
     font: inherit;
@@ -218,20 +202,15 @@
     grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: clamp(12px, 1.35vw, 20px);
   }
-  [data-puzzle=sudoku] { --wash: #dfd6ff; --tile: #b097ff; --angle: -9deg; }
-  [data-puzzle=tectonic] { --wash: #c9efde; --tile: #75d7b2; --angle: 8deg; }
-  [data-puzzle=kakuro] { --wash: #ffddbc; --tile: #ffad68; --angle: -7deg; }
-  [data-puzzle=grecolatin] { --wash: #cce5ff; --tile: #87c6ff; --angle: 7deg; }
-  [data-puzzle=yakuso] { --wash: #ffd5df; --tile: #ff94b1; --angle: -8deg; }
+  [data-puzzle=sudoku] { --tile: var(--gallery-sudoku); --angle: -9deg; }
+  [data-puzzle=tectonic] { --tile: var(--gallery-tectonic); --angle: 8deg; }
+  [data-puzzle=kakuro] { --tile: var(--gallery-kakuro); --angle: -7deg; }
+  [data-puzzle=grecolatin] { --tile: var(--gallery-grecolatin); --angle: 7deg; }
+  [data-puzzle=yakuso] { --tile: var(--gallery-yakuso); --angle: -8deg; }
   .games a {
-    background: var(--wash);
-    color: #211f32;
+    background: color-mix(in srgb, var(--tile), var(--gallery-card-base) var(--gallery-card-mix));
     border-radius: 21px;
     padding: clamp(14px, 1.55vw, 22px);
-  }
-  :global([data-theme='dark']) .games a {
-    background: color-mix(in srgb, var(--tile) 23%, var(--paper));
-    color: var(--text);
   }
   .drawing {
     width: 74%;

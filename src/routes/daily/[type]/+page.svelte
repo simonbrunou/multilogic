@@ -4,7 +4,7 @@
   import { GameStore } from '#lib/game.svelte.js';
   import { generateInstance } from '#lib/load-instance.js';
   import { createStorage } from '#lib/storage.js';
-  import { dailySeed, todayISO } from '#lib/daily.js';
+  import { dailySeed, dailySlot, todayISO } from '#lib/daily.js';
   import { shareText, encodeShare, decodeShare } from '#lib/share.js';
   import NumberPad from '#lib/components/NumberPad.svelte';
   import Toolbar from '#lib/components/Toolbar.svelte';
@@ -35,7 +35,7 @@
   let currentSolutionStr = '';
   let currentTransport: Transport | null = null;
   const storage = typeof localStorage !== 'undefined' ? createStorage(localStorage) : null;
-  const slot = $derived(`daily:${puzzleType}:${date}`);
+  const slot = $derived(dailySlot(puzzleType, date));
   // Guards against a [type]→[type] client nav reusing this component (see play/[type]).
   let loadedType = '';
   // Whether this daily's solve has been counted, so resuming a finished daily never re-records it.
@@ -115,7 +115,7 @@
   onMount(() => {
     date = resolveDate(puzzleType);
     storage?.pruneDailies([todayISO(new Date()), date]);
-    const saved = storage?.loadGame<SavedGame>(`daily:${puzzleType}:${date}`);
+    const saved = storage?.loadGame<SavedGame>(slot);
     if (!(saved && saved.type === puzzleType && saved.instance && resume(saved))) loadDaily(puzzleType);
   });
   onDestroy(() => { persist(); store.stopTimer(); currentTransport?.dispose?.(); });

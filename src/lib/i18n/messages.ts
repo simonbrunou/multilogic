@@ -12,7 +12,7 @@ const en = {
   },
   home: {
     puzzles: 'Puzzles',
-    dailyLink: 'Daily',
+    dailyNav: 'Daily',
     dailyIntro: 'Five puzzles, one of each kind.',
     dailyAction: 'Play daily',
     progress: (p: { count: number; total: number }) => `${p.count}/${p.total} solved`,
@@ -26,8 +26,8 @@ const en = {
       yakuso: 'Column totals'
     },
     playHeading: 'Choose a puzzle',
-    more: 'More',
-    daily: 'Daily challenges',
+    mainNav: 'Main navigation',
+    dailyHeading: 'Daily challenges',
     stats: 'Statistics',
     settings: 'Settings'
   },
@@ -144,7 +144,7 @@ const fr: typeof en = {
   },
   home: {
     puzzles: 'Jeux',
-    dailyLink: 'Défis du jour',
+    dailyNav: 'Défis du jour',
     dailyIntro: 'Une grille par jeu chaque jour.',
     dailyAction: 'Voir les défis',
     progress: (p: { count: number; total: number }) =>
@@ -159,8 +159,8 @@ const fr: typeof en = {
       yakuso: 'Totaux par colonne'
     },
     playHeading: 'Choisissez un casse-tête',
-    more: 'Plus',
-    daily: 'Défis du jour',
+    mainNav: 'Navigation principale',
+    dailyHeading: 'Défis du jour',
     stats: 'Statistiques',
     settings: 'Paramètres'
   },

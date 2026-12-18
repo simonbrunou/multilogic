@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { dailyProgress, puzzles } from '#lib/daily-progress.svelte.js';
+  import { PUZZLE_TYPES } from '../../engine/core/types';
+  import { dailyProgress } from '#lib/daily-progress.svelte.js';
   import { t, puzzleTypeLabel } from '#lib/i18n/index.js';
 
   const progress = dailyProgress();
@@ -15,7 +16,7 @@
     <h1>{t('daily.title')}</h1>
   </header>
   <ul>
-    {#each puzzles as key (key)}
+    {#each PUZZLE_TYPES as key (key)}
       <li>
         <a href="/daily/{key}">
           <span>{t('daily.heading', { label: puzzleTypeLabel(key), date: progress.date })}</span>
