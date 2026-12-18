@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 300" fill="none" stroke="#201d32" stroke-linejoin="round" stroke-linecap="round" stroke-width="4">
+  <ellipse cx="227" cy="275" rx="136" ry="9" stroke="none" fill="#b9a2ff"/>
+  <!-- A pair of springy legs -->
+  <path d="M197 185Q213 240 131 227M251 179Q257 240 302 233" stroke-width="14"/>
+  <g transform="translate(137 227) rotate(24)">
+    <path d="M-9-17Q-30-14-36 8L-46 44Q-25 55-16 34L-4 9Z" fill="#26223a"/>
+    <path d="M-4-16Q20-13 12 1L4 13Q16 44-12 49L-42 45Q-25 6-24-9Z" fill="#8060ee"/>
+    <path d="M-11 30Q4 27 9 34Q8 54-22 48Z" fill="#fffcf6"/>
+    <path d="M-20-17Q-44 32-48 43L-37 47Q-30 20-10-14Z" fill="#fffcf6"/>
+    <path d="M-3 12l10 3M-5 20l11 3" stroke="#fffaf4"/>
+  </g>
+  <g transform="translate(305 236) rotate(-23)">
+    <path d="M-8-17Q-23-15-23 13L-18 25H53Q68 24 61 6L53-19Q49-31 34-30Q17-30 9-9Q-3-7-8-17Z" fill="#8563f4"/>
+    <path d="M30 14Q27-13 47-24Q64-17 63 13Z" fill="#fffcf6"/>
+    <path d="M-23 11H63Q70 19 63 24Q46 30-20 23Z" fill="#fffcf6"/>
+    <path d="M7-10l11 7M14-18l10 7" stroke="#fffaf4"/>
+  </g>
+  <!-- Arm and glove behind the page -->
+  <path d="M148 124Q101 127 95 160" stroke-width="13"/>
+  <g transform="translate(92 166) rotate(18)" fill="#fffcf6">
+    <rect x="-18" y="-13" width="36" height="14" rx="7"/>
+    <path d="M-14 1Q-34 11-21 25Q-17 34-8 29Q2 35 8 26Q19 27 19 16Q32 17 26 5Q22-3 13-1Z"/>
+    <path d="M19 16Q6 16 6 8M-10 22l2 7M4 20l4 6" stroke-width="3"/>
+  </g>
+  <!-- Calendar, with a folded corner -->
+  <g transform="rotate(-10 222 129)">
+    <rect x="134" y="58" width="175" height="155" rx="18" fill="#28223f"/>
+    <rect x="139" y="54" width="174" height="153" rx="17" fill="#ac96fb"/>
+    <path d="M145 83H313V173L281 203H161Q145 203 145 187Z" fill="#fffcf5"/>
+    <path d="M280 202L282 184Q283 171 296 173L312 174Z" fill="#d2c2ff"/>
+    <path d="M145 92V65Q145 49 162 49H297Q313 49 313 65V92Z" fill="#8561fb"/>
+    <path d="M136 74q0-16 14-21M136 74v16h8" stroke-width="3"/>
+    <g fill="#28223f" stroke="none">
+      <circle cx="181" cy="70" r="8"/><circle cx="229" cy="70" r="8"/><circle cx="277" cy="70" r="8"/>
+    </g>
+    <path d="M181 68V42q0-10-10-10t-10 11v5M229 68V42q0-10-10-10t-10 11v5M277 68V42q0-10-10-10t-10 11v5" stroke-width="9"/>
+    <g fill="#201d32" stroke="none">
+      <ellipse cx="206" cy="128" rx="8" ry="16"/>
+      <ellipse cx="259" cy="128" rx="8" ry="16"/>
+      <ellipse cx="190" cy="149" rx="13" ry="6" fill="#ffab9d"/>
+      <ellipse cx="275" cy="149" rx="13" ry="6" fill="#ffab9d"/>
+    </g>
+    <path d="M211 154Q229 187 254 153M207 157l7-6M250 151l7 5"/>
+  </g>
+  <!-- Drawing arm -->
+  <path d="M302 131Q336 170 359 123" stroke-width="13"/>
+  <g transform="translate(373 106) rotate(21) scale(1 .89)">
+    <path d="M-15-83H15V54L0 89-15 54Z" fill="#ffbe40"/>
+    <path d="M-6-71V51L6 55V-71" fill="#ffdf69" stroke-width="2.5"/>
+    <path d="M-15 54l8-5 9 5 7-5 6 5L0 89Z" fill="#ffedd1"/>
+    <path d="M-5 77H5L0 89Z" fill="#201d32"/>
+    <path d="M-15-80V-99Q-15-106-7-106H7Q15-106 15-99V-80Z" fill="#ff917f"/>
+    <path d="M-16-85H16V-71H-16Z" fill="#fffcf6"/>
+  </g>
+  <g transform="translate(358 124) rotate(-12)" fill="#fffcf6">
+    <path d="M-14-8Q-21-26-27-15L-29 12Q-29 22-18 18L-12 11Z"/>
+    <path d="M-18-8Q-24-24-12-29Q-4-32 0-19Q19-23 21-13Q34-7 26 3Q27 11 19 15Q17 24 1 21Q-17 19-18 9Z"/>
+    <path d="M21-13Q5-15 3-7Q1-2 8 1Q-1 6 6 13L19 15M8 1L25 3M0-19Q-10-13-5-6" stroke-width="3"/>
+  </g>
+  <!-- Pencil marks -->
+  <g stroke-width="3.5">
+    <path d="M82 34Q84 58 102 61Q84 65 82 85Q79 65 61 61Q79 58 82 34Z" fill="#ffcc47"/>
+    <path d="M420 163Q422 184 439 186Q422 189 420 209Q417 189 403 186Q417 184 420 163Z" fill="#ffcc47"/>
+    <path d="M46 190Q48 205 60 207Q48 209 46 223Q44 209 32 207Q44 205 46 190Z" fill="#fffdf5"/>
+    <path d="M326 40l12-18m-4 29 20-7M125 233l-33 10m35-1-17 10"/>
+    <path d="M31 112l39-4m-19 15 13-2M388 241l17 11m-9-23 25 6" stroke="#8664ef" stroke-width="5"/>
+  </g>
+</svg>

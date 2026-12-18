@@ -11,7 +11,20 @@ const en = {
     backDaily: '← Daily challenges'
   },
   home: {
-    tagline: 'Procedurally generated logic puzzles.',
+    puzzles: 'Puzzles',
+    dailyLink: 'Daily',
+    dailyIntro: 'Five puzzles, one of each kind.',
+    dailyAction: 'Play daily',
+    progress: (p: { count: number; total: number }) => `${p.count}/${p.total} solved`,
+    freePlay: 'Free play',
+    surprise: 'Surprise me',
+    summary: {
+      sudoku: 'Rows and boxes',
+      tectonic: 'Number regions',
+      kakuro: 'Cross sums',
+      grecolatin: 'Letters and digits',
+      yakuso: 'Column totals'
+    },
     playHeading: 'Choose a puzzle',
     more: 'More',
     daily: 'Daily challenges',
@@ -130,7 +143,21 @@ const fr: typeof en = {
     backDaily: '← Défis du jour'
   },
   home: {
-    tagline: 'Casse-têtes de logique générés de façon procédurale.',
+    puzzles: 'Jeux',
+    dailyLink: 'Défis du jour',
+    dailyIntro: 'Une grille par jeu chaque jour.',
+    dailyAction: 'Voir les défis',
+    progress: (p: { count: number; total: number }) =>
+      `${p.count}/${p.total} ${p.count > 1 ? 'résolus' : 'résolu'}`,
+    freePlay: 'Jeu libre',
+    surprise: 'Au hasard',
+    summary: {
+      sudoku: 'Lignes et blocs',
+      tectonic: 'Régions',
+      kakuro: 'Sommes croisées',
+      grecolatin: 'Lettres et chiffres',
+      yakuso: 'Totaux par colonne'
+    },
     playHeading: 'Choisissez un casse-tête',
     more: 'Plus',
     daily: 'Défis du jour',

@@ -1,20 +1,8 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { todayISO } from '#lib/daily.js';
-  import { createStorage } from '#lib/storage.js';
+  import { dailyProgress, puzzles } from '#lib/daily-progress.svelte.js';
   import { t, puzzleTypeLabel } from '#lib/i18n/index.js';
 
-  const date = todayISO(new Date());
-  const keys = ['sudoku', 'tectonic', 'kakuro', 'grecolatin', 'yakuso'];
-
-  // Which of today's dailies are already finished (read from the saved board on the client).
-  let done = $state<Record<string, boolean>>({});
-  onMount(() => {
-    const s = createStorage(localStorage);
-    done = Object.fromEntries(
-      keys.map((k) => [k, !!s.loadGame<{ solved: boolean }>(`daily:${k}:${date}`)?.solved])
-    );
-  });
+  const progress = dailyProgress();
 </script>
 
 <svelte:head>
@@ -27,11 +15,11 @@
     <h1>{t('daily.title')}</h1>
   </header>
   <ul>
-    {#each keys as key (key)}
+    {#each puzzles as key (key)}
       <li>
         <a href="/daily/{key}">
-          <span>{t('daily.heading', { label: puzzleTypeLabel(key), date })}</span>
-          {#if done[key]}<span class="done" aria-label={t('play.solved')}>✓</span>{/if}
+          <span>{t('daily.heading', { label: puzzleTypeLabel(key), date: progress.date })}</span>
+          {#if progress.solved.includes(key)}<span class="done" aria-label={t('play.solved')}>✓</span>{/if}
         </a>
       </li>
     {/each}

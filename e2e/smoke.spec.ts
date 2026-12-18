@@ -2,11 +2,11 @@ import { test, expect } from '@playwright/test';
 
 test('home lists Sudoku and play page renders a grid', async ({ page }) => {
   await page.goto('/');
-  // Home puzzle links now carry a one-line rule description, so match by substring.
   await expect(page.getByRole('link', { name: /Sudoku/ })).toBeVisible();
   await expect(page.getByRole('link', { name: /Tectonic/ })).toBeVisible();
 
-  await page.goto('/play/sudoku');
+  await page.getByRole('link', { name: /Sudoku/ }).click();
+  await expect(page).toHaveURL(/\/play\/sudoku$/);
   await expect(page.locator('.cell')).toHaveCount(81, { timeout: 30000 });
 
   const emptyCell = page.locator('.cell:not(.given)').first();
@@ -51,12 +51,13 @@ test('grecolatin play page renders a board', async ({ page }) => {
   await expect(page.locator('.cell')).toHaveCount(25); // default order 5 → 25 cells
 });
 
-test('daily hub lists all four daily puzzles', async ({ page }) => {
+test('daily hub lists all five daily puzzles', async ({ page }) => {
   await page.goto('/daily');
   await expect(page.getByRole('link', { name: /Sudoku/ })).toBeVisible();
   await expect(page.getByRole('link', { name: /Tectonic/ })).toBeVisible();
   await expect(page.getByRole('link', { name: /Kakuro/ })).toBeVisible();
   await expect(page.getByRole('link', { name: /Gréco-latin/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Yakuso/ })).toBeVisible();
 });
 
 test('daily tectonic renders a grid', async ({ page }) => {
