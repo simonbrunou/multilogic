@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { solveComplete, solveOne } from '../../../../src/engine/puzzles/sudoku/solver';
 import { gridFromString, gridToString } from '../../../../src/engine/puzzles/sudoku/rules';
 
@@ -47,9 +47,9 @@ describe('sudoku solver', () => {
     expect(gridToString(res.solution!)).toBe(SOLUTION);
   });
 
-  it('property: solver is deterministic for random sub-grids of the solution', () => {
+  it('property: solver is deterministic for random sub-grids of the solution', async () => {
     const sol = gridFromString(SOLUTION);
-    fc.assert(fc.property(
+    await fc.assert(fc.property(
       fc.array(fc.boolean(), { minLength: 81, maxLength: 81 }),
       (keep) => {
         const givens = sol.map((v, i) => (keep[i] ? v : 0));
