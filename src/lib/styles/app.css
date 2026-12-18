@@ -1,9 +1,9 @@
 /*
  * Design tokens — the single source of truth for color across the app.
  *
- * Strategy: Restrained (product register). Neutrals are tinted toward the brand hue
- * rather than pure gray, one blue accent carries primary actions / links / givens,
- * and semantic colors (danger, success, warning) mean the same thing on every screen.
+ * The homepage uses a violet accent for actions and links, with one tint per puzzle.
+ * The shared --accent token stays blue. Semantic colors (danger, success, warning)
+ * mean the same thing on every screen.
  * Colors are OKLCH so light/dark steps stay perceptually even. No #fff / #000 anywhere.
  *
  * Dark mode flips the same token names under [data-theme="dark"], so components never
