@@ -2,6 +2,8 @@
 //! JSON protocol in native replay, WebAssembly and browser tests.
 mod model;
 mod rng;
+pub mod techniques;
+pub mod tectonic;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 pub mod yakuso;
@@ -14,6 +16,7 @@ pub fn generate(puzzle: Puzzle, difficulty: Band, seed: &str) -> Result<Board, S
     let rng = &mut Rng::new(seed);
     match puzzle {
         Puzzle::Yakuso => yakuso::generate(rng, difficulty)?.board(","),
+        Puzzle::Tectonic => tectonic::generate(rng, difficulty)?.board(","),
     }
 }
 
@@ -35,6 +38,13 @@ enum Request {
     YakusoSatisfied(yakuso::Instance, Vec<i32>),
     ColumnSums(Vec<u8>, usize),
     Combinations(usize, usize),
+    TectonicRegions(usize, usize, Rng),
+    TectonicFill(tectonic::Instance, Rng),
+    TectonicGroups(Vec<usize>),
+    KingNeighbors(usize, usize, usize),
+    TectonicPosition(tectonic::Instance),
+    TectonicStep(tectonic::Instance, techniques::Position, usize),
+    TectonicTrace(tectonic::Instance),
 }
 
 fn encode(value: impl Serialize) -> Result<String, String> {
@@ -48,7 +58,15 @@ pub fn dispatch(json: &[u8]) -> Result<String, String> {
         Request::Seed(units) => encode(Rng::from_units(&units)),
         Request::Draw(mut rng) => encode((rng.word(), rng)),
         Request::Shuffle(mut rng, n) => encode((rng.order(n), rng)),
-        Request::Build(puzzle, mut rng, band, single, _size) => match puzzle {
+        Request::Build(puzzle, mut rng, band, single, size) => match puzzle {
+            Puzzle::Tectonic => {
+                let game = if single {
+                    tectonic::candidate(&mut rng, band, size.unwrap_or((5, 5)))
+                } else {
+                    tectonic::generate(&mut rng, band)
+                };
+                encode((game, rng))
+            }
             Puzzle::Yakuso => {
                 let build = if single {
                     yakuso::candidate
@@ -68,5 +86,15 @@ pub fn dispatch(json: &[u8]) -> Result<String, String> {
         Request::YakusoSatisfied(p, sums) => encode(p.satisfied(&sums)),
         Request::ColumnSums(grid, cols) => encode(yakuso::column_sums(&grid, cols)),
         Request::Combinations(n, k) => encode(yakuso::combinations(n, k)),
+        Request::TectonicRegions(w, h, mut rng) => encode((tectonic::regions(w, h, &mut rng), rng)),
+        Request::TectonicFill(p, mut rng) => encode((p.fill(&mut rng), rng)),
+        Request::TectonicGroups(regions) => encode(tectonic::groups(&regions)),
+        Request::KingNeighbors(i, w, h) => encode(tectonic::king_neighbors(i, w, h)),
+        Request::TectonicPosition(p) => encode(tectonic::Layout::new(&p).position(&p.givens)),
+        Request::TectonicStep(p, mut position, rank) => {
+            let changed = tectonic::Layout::new(&p).step(&mut position, rank);
+            encode((changed, position))
+        }
+        Request::TectonicTrace(p) => encode(tectonic::Layout::new(&p).trace(&p.givens)),
     }
 }

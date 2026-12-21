@@ -18,14 +18,14 @@ fn original_boards() {
         serde_json::from_str(include_str!("../../../tests/compat/replays.json")).unwrap();
     let mut count = 0;
     for row in rows {
-        if row.kind != "yakuso" {
+        let Ok(puzzle) = serde_json::from_value::<Puzzle>(row.kind.clone().into()) else {
             continue;
-        }
-        let board = generate(Puzzle::Yakuso, row.difficulty, &row.seed).unwrap();
+        };
+        let board = generate(puzzle, row.difficulty, &row.seed).unwrap();
         assert_eq!(board.instance, row.instance, "{}", row.seed);
         assert_eq!(board.solution, row.solution);
         assert_eq!(board.achieved_difficulty, row.achieved);
         count += 1;
     }
-    assert_eq!(count, 5);
+    assert_eq!(count, 10);
 }

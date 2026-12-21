@@ -5,12 +5,14 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "lowercase")]
 pub enum Puzzle {
     Yakuso,
+    Tectonic,
 }
 
 #[derive(Deserialize, Debug, Clone)]
 #[serde(tag = "type", content = "instance", rename_all = "lowercase")]
 pub enum Instance {
     Yakuso(crate::yakuso::Instance),
+    Tectonic(crate::tectonic::Instance),
 }
 
 #[derive(Deserialize)]
@@ -23,18 +25,21 @@ impl Instance {
     pub fn solve(&self, limit: usize) -> Solved {
         match self {
             Self::Yakuso(p) => p.solve(limit),
+            Self::Tectonic(p) => p.solve(limit),
         }
     }
 
     pub fn hint(&self, cells: &[i16]) -> Option<Hint> {
         match self {
             Self::Yakuso(p) => p.hint(cells),
+            Self::Tectonic(p) => p.hint(cells),
         }
     }
 
     pub fn rate(&self) -> Band {
         match self {
             Self::Yakuso(p) => p.rate(),
+            Self::Tectonic(p) => p.rate(),
         }
     }
 
@@ -42,6 +47,19 @@ impl Instance {
         let i = edit.index as usize;
         let v = edit.value;
         match self {
+            Self::Tectonic(p) => {
+                let Some(&region) = p.regions.get(i) else {
+                    return Some("index out of range".into());
+                };
+                let size = p.regions.iter().filter(|&&r| r == region).count();
+                if p.givens[i] != 0 {
+                    Some("cell is a given".into())
+                } else if v < 0 || v as usize > size {
+                    Some(format!("value must be 1-{size}"))
+                } else {
+                    None
+                }
+            }
             Self::Yakuso(p) => match p.clues.get(i) {
                 None => Some("index out of range".into()),
                 Some(Some(_)) => Some("cell is a given".into()),
@@ -59,6 +77,62 @@ pub enum Band {
     Medium,
     Hard,
     Expert,
+}
+
+impl std::fmt::Display for Band {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Easy => "easy",
+            Self::Medium => "medium",
+            Self::Hard => "hard",
+            Self::Expert => "expert",
+        })
+    }
+}
+
+pub fn merge(givens: &[u8], cells: &[i16]) -> Vec<u8> {
+    givens
+        .iter()
+        .enumerate()
+        .map(|(i, &g)| {
+            if g != 0 {
+                g
+            } else {
+                cells.get(i).copied().unwrap_or(0) as u8
+            }
+        })
+        .collect()
+}
+
+/// Remove clues as long as there is one solution, then restore clues until
+/// the measured band is at most the target. Re-rate after every addition.
+pub fn dig(
+    rng: &mut Rng,
+    solution: &[u8],
+    target: Band,
+    unique: impl Fn(&mut [u8]) -> bool,
+    rate: impl Fn(&[u8]) -> Band,
+) -> (Vec<u8>, Band) {
+    let mut givens = solution.to_vec();
+    for i in rng.order(solution.len()) {
+        givens[i] = 0;
+        if !unique(&mut givens) {
+            givens[i] = solution[i];
+        }
+    }
+    let mut difficulty = rate(&givens);
+    if difficulty > target {
+        let mut removed: Vec<_> = (0..givens.len()).filter(|&i| givens[i] == 0).collect();
+        rng.shuffle(&mut removed);
+        for i in removed {
+            givens[i] = solution[i];
+            difficulty = rate(&givens);
+            if difficulty <= target {
+                break;
+            }
+        }
+    }
+    (givens, difficulty)
 }
 
 impl Band {
