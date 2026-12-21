@@ -1,19 +1,12 @@
 import { call } from '#game';
-import type { PuzzleType } from '../engine/core/types';
+import { dailySlot } from './game-slots';
+export { dailySlot, todayISO } from './game-slots';
 
-/** YYYY-MM-DD in UTC for a given Date. */
-export function todayISO(date: Date): string {
-  return date.toISOString().slice(0, 10);
-}
-
-export function daily(type: string, date: string): { slot: string; seed: string; hash: string } {
-  return call('daily', { type, date });
+export function daily(type: string, date: string) {
+  const link = call<{ seed: string; hash: string }>('daily', { type, date });
+  return { ...link, slot: dailySlot(type, date) };
 }
 
 export function dailySeed(type: string, date: string): string {
   return daily(type, date).seed;
-}
-
-export function dailySlot(type: PuzzleType, date: string): string {
-  return daily(type, date).slot;
 }

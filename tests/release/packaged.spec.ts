@@ -214,3 +214,29 @@ test.describe('missing Wasm', () => {
     expect(save.data.instance).toBe(bundle.puzzles[row.fallback].instance);
   });
 });
+
+test.describe('puzzle lists', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  test('home and daily progress work before the game module downloads', async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-12-20T14:00:00Z'));
+    await page.addInitScript(() => {
+      localStorage.setItem('ml:game:daily:sudoku:2026-12-20', JSON.stringify({
+        version: 3, data: { solved: true }
+      }));
+    });
+    let requests = 0;
+    await page.route('**/*.wasm', async route => { requests++; await route.abort(); });
+    await page.goto('/');
+    await expect(page.locator('.games a')).toHaveCount(5);
+    await expect(page.locator('.progress .done')).toHaveCount(1);
+    await page.goto('/daily');
+    await expect(page.locator('a[href="/daily/sudoku"] .done')).toBeVisible();
+    expect(requests).toBe(0);
+    await page.locator('a[href="/daily/yakuso"]').click();
+    await expect(page.getByRole('button', { name: 'Reload' })).toBeVisible();
+    await page.unroute('**/*.wasm');
+    await page.getByRole('button', { name: 'Reload' }).click();
+    await expect(page.getByRole('grid')).toBeVisible();
+  });
+});

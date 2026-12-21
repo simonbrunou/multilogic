@@ -1,14 +1,8 @@
 import { call } from '#game';
 import type { PuzzleType } from '../engine/core/types';
+import { loadSlot, readJson, SCHEMA_VERSION, type StorageLike } from './game-slots';
 
-export interface StorageLike {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-  removeItem(key: string): void;
-}
-
-// Version 3 added the hint count and the flag that a win was counted.
-const SCHEMA_VERSION = 3;
+export type { StorageLike } from './game-slots';
 
 /** What the grid-based puzzles (sudoku/tectonic/kakuro/yakuso) persist to resume a board. */
 export interface SavedGame {
@@ -38,11 +32,6 @@ export interface SavedGreco {
   recorded: boolean;
 }
 
-interface Envelope<T> {
-  version: number;
-  data: T;
-}
-
 export interface Stats {
   solved: number;
   bestMs: number | null;
@@ -67,12 +56,7 @@ export function browserStorage() {
 }
 
 export function createStorage(backend: StorageLike) {
-  function read<T>(key: string): T | null {
-    try {
-      const raw = backend.getItem(key);
-      return raw === null ? null : JSON.parse(raw);
-    } catch { return null; }
-  }
+  const read = <T>(key: string) => readJson<T>(backend, key);
 
   function write(key: string, value: unknown): boolean {
     try {
@@ -86,8 +70,7 @@ export function createStorage(backend: StorageLike) {
   }
 
   function loadGame<T = SavedGame>(slot: string): T | null {
-    const env = read<Envelope<T>>('ml:game:' + slot);
-    return env?.version === SCHEMA_VERSION ? env.data : null;
+    return loadSlot<T>(backend, slot);
   }
 
   function recordSolve(type: string, difficulty: string, ms: number): void {

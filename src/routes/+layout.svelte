@@ -1,12 +1,11 @@
 <script lang="ts">
 	import { browser } from '$app/env';
-	import { available } from '#game';
 	import { initLocale, t } from '#lib/i18n/index.js';
 	import { initTheme } from '#lib/theme.svelte.js';
 	import UpdatePrompt from '#lib/components/UpdatePrompt.svelte';
 	import '#lib/styles/app.css';
 
-	let { children } = $props();
+	let { children, data } = $props();
 
 	// Resolve locale and theme during init (before first paint) rather than in onMount, so
 	// visitors don't see a flash of the wrong language/palette. ssr=false, so this is
@@ -28,7 +27,7 @@
 	</main>
 {/snippet}
 
-{#if available}
+{#if data.available}
 	<svelte:boundary onerror={(error) => console.error('[multilogic] render error', error)}>
 		{@render children()}
 		{#snippet failed(_error, reset)}

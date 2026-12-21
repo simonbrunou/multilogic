@@ -12,7 +12,6 @@ pub struct Link {
 
 #[derive(Serialize)]
 pub struct Daily {
-    pub slot: String,
     pub seed: String,
     pub hash: String,
 }
@@ -21,7 +20,6 @@ impl Link {
     pub fn daily(&self) -> Daily {
         let Self { puzzle, date } = self;
         Daily {
-            slot: format!("daily:{puzzle}:{date}"),
             seed: format!("{puzzle}|daily|{date}"),
             hash: format!("#{puzzle}:{date}"),
         }
@@ -137,10 +135,9 @@ mod tests {
     }
 
     #[test]
-    fn old_links_keep_the_same_slot_and_seed() {
+    fn old_links_keep_the_same_hash_and_seed() {
         let link = Link::decode("#kakuro:2024-02-29").unwrap();
         let daily = link.daily();
-        assert_eq!(daily.slot, "daily:kakuro:2024-02-29");
         assert_eq!(daily.seed, "kakuro|daily|2024-02-29");
         assert_eq!(daily.hash, "#kakuro:2024-02-29");
         assert_eq!(Link::decode("kakuro:2024-02-29").unwrap(), link);
