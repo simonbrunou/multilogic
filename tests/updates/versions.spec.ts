@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { readdirSync, readFileSync } from 'node:fs';
 import { cp, mkdir, rename, symlink, writeFile } from 'node:fs/promises';
@@ -19,36 +19,62 @@ const sudoku = 'daily:sudoku:2026-12-20';
 const greco = 'daily:grecolatin:2026-12-20';
 const origin = 'http://127.0.0.1:4197';
 
-// Switch only the symlink in the test's own directory. Both tabs and both
-// packages keep the same origin, profile, HTTP cache and localStorage.
-const test = base.extend<{ publish: (dir: string) => Promise<void> }>({
-  publish: async ({ request }, use, info) => {
+interface Site {
+  publish(dir: string): Promise<void>;
+  offline(): Promise<void>;
+}
+
+// Keep one origin, profile, HTTP cache and localStorage across both releases.
+// Stop the server too. Firefox service workers can still fetch the next
+// release when Playwright marks just the browser context offline.
+const test = base.extend<{ site: Site }>({
+  site: async ({ request, context }, use, info) => {
     expect(version(candidate)).not.toBe(version(old));
     const cwd = info.outputPath('site');
     await mkdir(cwd, { recursive: true });
-    const server = spawn('bun', [resolve('serve.js')], {
-      cwd, env: { ...process.env, HOST: '127.0.0.1', PORT: '4197' }
-    });
-    try {
-      await Promise.race([
-        once(server.stdout, 'data'),
-        once(server, 'exit').then(() => { throw new Error('Test server exited during startup'); })
-      ]);
-      await use(async dir => {
-        await symlink(dir, join(cwd, 'next'));
-        await rename(join(cwd, 'next'), join(cwd, 'build'));
-        const response = await request.get(origin);
-        expect(response.status()).toBe(200);
-        expect(response.headers()['content-type']).toMatch(/^text\/html/);
-        const body = await response.text();
-        expect(body).toMatch(/^<!doctype html>/i);
-        expect(body).toEqual(readFileSync(join(dir, 'index.html'), 'utf8'));
-      });
-    } finally {
-      if (server.exitCode === null) {
+    let server: ChildProcess | undefined;
+
+    async function stop() {
+      if (server && server.exitCode === null && server.signalCode === null) {
+        const exited = once(server, 'exit');
         server.kill();
-        await once(server, 'exit');
+        await exited;
       }
+      server = undefined;
+    }
+
+    async function publish(dir: string) {
+      await symlink(dir, join(cwd, 'next'));
+      await rename(join(cwd, 'next'), join(cwd, 'build'));
+      if (!server) {
+        const child = spawn('bun', [resolve('serve.js')], {
+          cwd, env: { ...process.env, HOST: '127.0.0.1', PORT: '4197' }
+        });
+        server = child;
+        await Promise.race([
+          once(child.stdout, 'data'),
+          once(child, 'exit').then(() => { throw new Error('Test server exited during startup'); })
+        ]);
+        await context.setOffline(false);
+      }
+      const response = await request.get(origin);
+      expect(response.status()).toBe(200);
+      expect(response.headers()['content-type']).toMatch(/^text\/html/);
+      const body = await response.text();
+      expect(body).toMatch(/^<!doctype html>/i);
+      expect(body).toEqual(readFileSync(join(dir, 'index.html'), 'utf8'));
+    }
+
+    async function offline() {
+      await stop();
+      await context.setOffline(true);
+      await expect(request.get(origin)).rejects.toThrow(/ECONNREFUSED/);
+    }
+
+    try {
+      await use({ publish, offline });
+    } finally {
+      await stop();
     }
   }
 });
@@ -85,14 +111,27 @@ async function open(page: Page, type: string) {
   await expect(page.getByRole('grid')).toBeVisible();
 }
 
-test('first install stays on the page and the next controller reloads it', async ({ page, publish }) => {
-  await publish(candidate);
+test('the installed app opens all five dailies after the server stops', async ({ page, site }) => {
+  await site.publish(candidate);
+  await page.goto(origin);
+  await activated(page, candidate);
+  await site.offline();
+  for (const type of ['sudoku', 'tectonic', 'kakuro', 'grecolatin', 'yakuso']) {
+    await open(page, type);
+    const slot = 'daily:' + type + ':2026-12-20';
+    await expect.poll(async () => (await saved(page))['ml:game:' + slot]?.data.instance)
+      .toBe(data[slot].data.instance);
+  }
+});
+
+test('first install stays on the page and the next controller reloads it', async ({ page, site }) => {
+  await site.publish(candidate);
   let loads = 0;
   page.on('load', () => { loads++; });
   await open(page, 'sudoku');
   await activated(page, candidate);
   expect(loads).toBe(1);
-  await publish(old);
+  await site.publish(old);
   await update(page);
   await Promise.all([page.waitForEvent('load'), page.locator('.update button').click()]);
   await activated(page, old);
@@ -105,8 +144,8 @@ test('first install stays on the page and the next controller reloads it', async
 const legacy = !readdirSync(old, { recursive: true, encoding: 'utf8' }).some(path => path.endsWith('.wasm'));
 
 for (const entry of ['shared link', 'daily list']) {
-  test('a first-install tab keeps its daily offline after updating via the ' + entry, async ({ page, context, publish }) => {
-    await publish(old);
+  test('a first-install tab keeps its daily offline after updating via the ' + entry, async ({ page, site }) => {
+    await site.publish(old);
     let loads = 0;
     page.on('load', () => { loads++; });
     await page.clock.setFixedTime(new Date('2026-12-20T14:00:00Z'));
@@ -125,10 +164,10 @@ for (const entry of ['shared link', 'daily list']) {
     await page.keyboard.press('8');
     await expect.poll(async () => (await saved(page))['ml:game:' + sudoku].data.cells[0]).toBe(8);
     const before = await saved(page);
-    await publish(candidate);
+    await site.publish(candidate);
     await update(page);
     expect(loads).toBe(1);
-    await context.setOffline(true);
+    await site.offline();
     const button = page.locator('.update button');
     if (legacy) {
       await button.click();
@@ -168,12 +207,12 @@ async function breakModule(incomplete: string, failure: typeof failures[number])
 }
 
 for (const failure of failures) {
-  test(failure + ' module keeps the previous build offline and allows a repaired update', async ({ page, context, publish }, info) => {
+  test(failure + ' module keeps the previous build offline and allows a repaired update', async ({ page, site }, info) => {
     const incomplete = await breakModule(info.outputPath('incomplete'), failure);
-    await publish(old);
+    await site.publish(old);
     await page.goto(origin);
     await activated(page, old);
-    await publish(incomplete);
+    await site.publish(incomplete);
     const state = await page.evaluate(async () => {
       const registration = await navigator.serviceWorker.ready;
       await registration.update();
@@ -189,15 +228,14 @@ for (const failure of failures) {
     });
     expect(state).toBe('redundant');
     await activated(page, old);
-    await context.setOffline(true);
+    await site.offline();
     await open(page, 'sudoku');
     expect(await visibleVersion(page)).toBe(version(old));
-    await context.setOffline(false);
-    await publish(candidate);
+    await site.publish(candidate);
     await update(page);
     await Promise.all([page.waitForEvent('load'), page.locator('.update button').click()]);
     await activated(page, candidate);
-    await context.setOffline(true);
+    await site.offline();
     await open(page, 'grecolatin');
     expect(await visibleVersion(page)).toBe(version(candidate));
   });
@@ -206,12 +244,12 @@ for (const failure of failures) {
 test.describe('first load without an installed worker', () => {
   test.use({ serviceWorkers: 'block' });
   for (const failure of failures) {
-    test(failure + ' module recovers on Reload after the same URL is repaired', async ({ page, publish }, info) => {
-      await publish(await breakModule(info.outputPath('incomplete'), failure));
+    test(failure + ' module recovers on Reload after the same URL is repaired', async ({ page, site }, info) => {
+      await site.publish(await breakModule(info.outputPath('incomplete'), failure));
       await page.goto(origin + '/daily/sudoku#sudoku:2026-12-20');
       const reload = page.getByRole('button', { name: 'Reload', exact: true });
       await expect(reload).toBeVisible();
-      await publish(candidate);
+      await site.publish(candidate);
       await reload.click();
       await expect(page.getByRole('grid')).toBeVisible();
       expect((await saved(page))['ml:game:' + sudoku].data.instance).toBe(data[sudoku].data.instance);
@@ -219,10 +257,10 @@ test.describe('first load without an installed worker', () => {
   }
 });
 
-test('two tabs defer an upgrade, accept it and roll back with v3 saves', async ({ page, context, publish }) => {
+test('two tabs defer an upgrade, accept it and roll back with v3 saves', async ({ page, context, site }) => {
   const other = await context.newPage();
   const tabs = [page, other];
-  await publish(old);
+  await site.publish(old);
   for (const tab of tabs) await tab.clock.setFixedTime(new Date('2026-12-20T14:00:00Z'));
   await page.goto(origin);
   await activated(page, old);
@@ -246,7 +284,7 @@ test('two tabs defer an upgrade, accept it and roll back with v3 saves', async (
   expect(await saved(page)).toEqual({ ...seed, 'ml:lang': 'fr' });
   let active = old;
   for (const next of [candidate, old]) {
-    await publish(next);
+    await site.publish(next);
     await update(page);
     await expect(other.locator('.update button')).toBeVisible();
     for (const tab of tabs) expect(await visibleVersion(tab)).toBe(version(active));
@@ -271,35 +309,31 @@ test('two tabs defer an upgrade, accept it and roll back with v3 saves', async (
     await expect(page.locator('[data-cell="' + n + '"]')).toContainText(data[sudoku].data.solution[n]);
     await expect(other.locator('[data-cell="' + n + '"] .letter-token')).toHaveText('A');
     expect(await saved(page)).toEqual(before);
-    await context.setOffline(true);
-    try {
-      const probe = await context.newPage();
-      await probe.goto(origin + '/play/sudoku');
-      await expect(probe.locator('.solved')).toBeVisible();
-      expect(await visibleVersion(probe)).toBe(version(next));
-      expect(await saved(probe)).toEqual(before);
-      await open(probe, 'kakuro');
-      await expect.poll(async () => (await saved(probe))['ml:game:daily:kakuro:2026-12-20']?.data.instance)
-        .toBe(data['daily:kakuro:2026-12-20'].data.instance);
-      await probe.close();
-    } finally {
-      await context.setOffline(false);
-    }
+    await site.offline();
+    const probe = await context.newPage();
+    await probe.goto(origin + '/play/sudoku');
+    await expect(probe.locator('.solved')).toBeVisible();
+    expect(await visibleVersion(probe)).toBe(version(next));
+    expect(await saved(probe)).toEqual(before);
+    await open(probe, 'kakuro');
+    await expect.poll(async () => (await saved(probe))['ml:game:daily:kakuro:2026-12-20']?.data.instance)
+      .toBe(data['daily:kakuro:2026-12-20'].data.instance);
+    await probe.close();
     active = next;
   }
 });
 
-test('a new deep link stays on the active release while an update waits', async ({ context, page, publish }) => {
-  await publish(candidate);
+test('a new deep link stays on the active release while an update waits', async ({ context, page, site }) => {
+  await site.publish(candidate);
   await page.goto(origin);
   await activated(page, candidate);
-  await publish(old);
+  await site.publish(old);
   await update(page);
   const later = await context.newPage();
   await open(later, 'tectonic');
   expect(await visibleVersion(later)).toBe(version(candidate));
   await expect(later.locator('.update button')).toBeVisible();
-  await context.setOffline(true);
+  await site.offline();
   await later.reload();
   await expect(later.getByRole('grid')).toBeVisible();
   expect(await visibleVersion(later)).toBe(version(candidate));
