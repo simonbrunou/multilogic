@@ -178,24 +178,24 @@ export function createStorage(backend: StorageLike) {
         seen = saved;
         if (elapsedMs !== undefined) correctClock(elapsedMs);
       },
-      async persist(next: Snapshot, reason: Reason, accepted?: Accepted) {
+      persist(next: Snapshot, reason: Reason, accepted?: Accepted) {
         if (reason === 'new') pendingTime = 0;
         pending++;
-        try {
-          return await writeBeforeExit(() => {
-            const save = pendingTime > next.elapsedMs ? { ...next, elapsedMs: pendingTime } : next;
-            return commit(save, reason, accepted);
-          });
-        } finally {
+        return writeBeforeExit(() => {
+          // Once this write runs it can no longer carry another correction,
+          // even while Firefox is publishing the result to other tabs.
           pending--;
-          if (!pending && pendingTime) {
-            // An empty undo leaves the position unchanged. The edit then
-            // writes nothing, so the clock still needs its own checkpoint.
-            const elapsedMs = pendingTime;
-            pendingTime = 0;
-            correctClock(elapsedMs);
+          const rewind = pendingTime;
+          pendingTime = 0;
+          const save = rewind > next.elapsedMs ? { ...next, elapsedMs: rewind } : next;
+          const collision = commit(save, reason, accepted);
+          if (collision && rewind && reason === 'edit') {
+            // An empty Undo writes nothing. Try the guarded clock update
+            // before a waiting win can read this position.
+            return commit(save, 'clock', accepted);
           }
-        }
+          return collision;
+        });
       }
     };
   }

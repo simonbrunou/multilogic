@@ -6,6 +6,7 @@ export function liveClock(slot: string, save: Snapshot, start: number, resumed: 
   if (save.solved || save.recorded) return;
   const prefix = 'ml:playing:' + JSON.stringify([slot, save.difficulty, save.instance]) + ':';
   let release: (() => void) | undefined;
+  let finish: number | undefined;
 
   function leave() {
     release?.();
@@ -25,6 +26,8 @@ export function liveClock(slot: string, save: Snapshot, start: number, resumed: 
   }
 
   function advance(since: number) {
+    // Restoring an unfinished position after a rejected win restarts play.
+    finish = undefined;
     if (since >= start) return;
     start = since;
     if (release) publish();
@@ -51,7 +54,13 @@ export function liveClock(slot: string, save: Snapshot, start: number, resumed: 
   return {
     ready: join(),
     advance,
-    atEdit(ms: number) { return Math.max(ms, Date.now() - start); },
+    atEdit(ms: number, solved: boolean) {
+      // Undo can arrive while a win is waiting to save. The displayed clock
+      // has already stopped, so later edits must use that same finish time.
+      const elapsed = Math.max(ms, finish ?? Date.now() - start);
+      if (solved) finish = elapsed;
+      return elapsed;
+    },
     close() {
       window.removeEventListener('pagehide', leave);
       window.removeEventListener('pageshow', join);

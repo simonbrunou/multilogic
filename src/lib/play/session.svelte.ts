@@ -70,11 +70,20 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     if (!active || !board) return;
     const current = ++revision;
     const next = store.snapshot(board, active.link ? 'daily' : difficulty);
-    if (clock && reason === 'edit') next.elapsedMs = clock.atEdit(next.elapsedMs);
+    const playing = clock;
+    if (playing && reason === 'edit') next.elapsedMs = playing.atEdit(next.elapsedMs, next.solved);
     if (reason === 'leave') leaveClock();
     if (!next.solved && reason === 'edit') solved = false;
     let accepted: number | undefined;
-    const collision = await active.slot?.persist(next, reason, ms => { accepted = ms; });
+    const collision = await active.slot?.persist(next, reason, ms => {
+      accepted = ms;
+      // Undo can supersede the banner before the win counts. Retire only
+      // this game's clock and keep the time that actually went into stats.
+      if (next.solved && playing && clock === playing) {
+        store.elapsedMs = ms;
+        leaveClock();
+      }
+    });
     if (revision === current && reason === 'edit') showEdit(next, accepted, collision);
     return collision;
   }

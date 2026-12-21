@@ -223,6 +223,46 @@ it('does not send a pending rewind to a newer position in another tab', async ()
   expect(storage.loadGame(sudoku)).toEqual(other);
 });
 
+it('saves a rewind with an empty edit before a waiting win can read the slot', async () => {
+  const storage = memory();
+  storage.saveGame(sudoku, start);
+  const slot = storage.open(sudoku, 'sudoku', true);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const request = vi.fn((_key: string, commit: () => void) => gate.then(commit));
+  vi.stubGlobal('navigator', { locks: { request } });
+  const undo = slot.persist({ ...start, elapsedMs: 10000 }, 'edit');
+  slot.correctClock(30000);
+  const next = gate.then(() => storage.loadGame(sudoku));
+  release();
+  await undo;
+  expect(await next).toEqual({ ...start, elapsedMs: 30000 });
+  expect(request).toHaveBeenCalledOnce();
+});
+
+it('requests a rewind immediately if the previous write has already run but still holds the lock', async () => {
+  const storage = memory();
+  storage.saveGame(sudoku, start);
+  const slot = storage.open(sudoku, 'sudoku', true);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let locked = false;
+  const request = vi.fn((_key: string, commit: () => void) => {
+    if (locked) return gate.then(commit);
+    locked = true;
+    const result = commit();
+    return gate.then(() => result);
+  });
+  vi.stubGlobal('navigator', { locks: { request } });
+  const move = slot.persist({ ...start, notes: [] }, 'edit');
+  slot.correctClock(30000);
+  const next = gate.then(() => storage.loadGame(sudoku));
+  release();
+  await move;
+  expect(await next).toEqual({ ...start, notes: [], elapsedMs: 30000 });
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
 it('reports the accepted elapsed time only after storing the edit', async () => {
   const storage = memory();
   storage.saveGame(sudoku, start);
