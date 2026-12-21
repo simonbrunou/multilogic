@@ -1,7 +1,7 @@
 import type { KakuroInstance, KakuroClue } from './types';
 import { call } from '#game';
 
-export interface Run { cells: number[]; clueIndex: number; dir: 'h' | 'v' }
+interface Run { cells: number[]; clueIndex: number; dir: 'h' | 'v' }
 
 export function horizontalRuns(width: number, height: number, black: boolean[]): Run[] {
   return call('kakuroRuns', [width, height, black, 'h']);

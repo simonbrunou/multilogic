@@ -28,6 +28,51 @@ pub struct Move {
 }
 
 impl Instance {
+    /// Validate the shape before indexing a board restored by the browser.
+    pub fn check(&self) -> Result<(), String> {
+        let rectangle =
+            |width: usize, height: usize| width > 0 && height > 0 && width <= 81 && height <= 81;
+        let valid = match self {
+            Self::Sudoku(p) => p.givens.len() == 81 && p.givens.iter().all(|&d| d <= 9),
+            Self::Tectonic(p) => {
+                rectangle(p.width, p.height)
+                    && p.regions.len() == p.width * p.height
+                    && p.givens.len() == p.regions.len()
+                    && p.givens.iter().all(|&d| d <= 5)
+                    && crate::tectonic::groups(&p.regions)
+                        .values()
+                        .all(|group| group.len() <= 5)
+            }
+            Self::Kakuro(p) => {
+                rectangle(p.width, p.height)
+                    && p.black.len() == p.width * p.height
+                    && p.clues.len() == p.black.len()
+            }
+            Self::Yakuso(p) => {
+                (1..=9).contains(&p.rows)
+                    && p.cols == p.rows + 1
+                    && p.totals.len() == p.cols
+                    && p.clues.len() == p.rows * p.cols
+                    && p.clues.iter().flatten().all(|&v| v as usize <= p.rows)
+            }
+            Self::Grecolatin(p) => {
+                matches!(p.n, 3 | 4 | 5 | 7 | 8 | 9)
+                    && p.digit_clues.len() == p.n * p.n
+                    && p.letter_clues.len() == p.n * p.n
+                    && p.digit_clues
+                        .iter()
+                        .chain(&p.letter_clues)
+                        .flatten()
+                        .all(|&v| (v as usize) < p.n)
+            }
+        };
+        if valid {
+            Ok(())
+        } else {
+            Err("invalid puzzle data".into())
+        }
+    }
+
     pub fn solve(&self, limit: usize) -> Solved {
         match self {
             Self::Yakuso(p) => p.solve(limit),

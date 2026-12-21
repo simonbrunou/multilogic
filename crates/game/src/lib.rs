@@ -4,6 +4,7 @@ pub mod dlx;
 pub mod grecolatin;
 pub mod kakuro;
 mod model;
+pub mod play;
 mod rng;
 mod search;
 pub mod sudoku;
@@ -54,6 +55,12 @@ enum Request {
     Hint(Instance, Vec<i16>),
     Rate(Instance),
     Invalid(Instance, Move),
+    Play(
+        Instance,
+        Vec<u8>,
+        Option<play::History<play::Cell>>,
+        play::Action,
+    ),
     YakusoEffort(yakuso::Instance, Option<usize>),
     YakusoCaps(yakuso::Instance),
     YakusoComplete(yakuso::Instance, Vec<u8>),
@@ -144,6 +151,9 @@ pub fn dispatch(json: &[u8]) -> Result<String, String> {
         Request::Hint(p, cells) => encode(p.hint(&cells)),
         Request::Rate(p) => encode(p.rate()),
         Request::Invalid(p, m) => encode(p.invalid(m)),
+        Request::Play(p, solution, prior, action) => {
+            encode(play::apply(&p, &solution, prior, action)?)
+        }
         Request::YakusoEffort(p, cap) => encode(p.effort(cap.unwrap_or(usize::MAX))),
         Request::YakusoCaps(p) => encode(p.caps()),
         Request::YakusoComplete(p, grid) => encode(p.complete(&grid)),

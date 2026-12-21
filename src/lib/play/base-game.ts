@@ -1,101 +1,70 @@
+import { call } from '#game';
+import type { PuzzleType } from '../../engine/core/types';
 import type { PlayableGame } from './playable';
 
-interface Snapshot {
-  cells: number[];
-  notes: number[][];
+type Action =
+  | { kind: 'start' | 'undo' | 'redo' | 'hint' }
+  | { kind: 'restore'; cells: number[]; notes: [number, number[]][] }
+  | { kind: 'erase'; index: number }
+  | { kind: 'note' | 'input'; index: number; value: number };
+
+interface View {
+  history: { cells: [number, number[]][] };
+  fixed: boolean[];
+  conflicts: number[];
+  solved: boolean;
+  progress: boolean;
+  maxDigit: number;
+  accepted: boolean;
+  hint: number | null;
 }
 
-/**
- * Shared, framework-free play-state scaffold for the puzzle variants.
- *
- * Holds cell/notes storage plus undo/redo, and templates the common
- * input/erase/note edits. Subclasses supply the puzzle-specific rules:
- * which cells are fixed (`isGiven`), which values are accepted (`allows`),
- * conflict detection (`conflicts`), and the win check (`isSolved`).
- */
-export abstract class UndoableGame implements PlayableGame {
-  cells: number[];
-  notes: Set<number>[];
-  private undoStack: Snapshot[] = [];
-  private redoStack: Snapshot[] = [];
+/** The grid consumes arrays and Sets. Rust owns the history and each transition. */
+export abstract class UndoableGame<I> implements PlayableGame {
+  cells: number[] = [];
+  notes: Set<number>[] = [];
+  private view: View;
 
-  protected constructor(cells: number[], cellCount: number) {
-    this.cells = cells;
-    this.notes = Array.from({ length: cellCount }, () => new Set<number>());
+  protected constructor(
+    private readonly type: PuzzleType,
+    readonly instance: I,
+    readonly solution: number[]
+  ) {
+    this.view = this.apply({ kind: 'start' });
   }
 
-  private snapshot(): Snapshot {
-    return { cells: [...this.cells], notes: this.notes.map((s) => [...s]) };
+  private apply(action: Action): View {
+    const prior = action.kind === 'start' ? null : this.view.history;
+    const board = { type: this.type, instance: this.instance };
+    this.view = call('play', [board, this.solution, prior, action]);
+    this.cells = this.view.history.cells.map(([value]) => value);
+    this.notes = this.view.history.cells.map(([, marks]) => new Set(marks));
+    return this.view;
   }
 
-  private restoreSnapshot(s: Snapshot): void {
-    this.cells = [...s.cells];
-    this.notes = s.notes.map((ds) => new Set(ds));
-  }
-
-  protected commit(mutate: () => void): void {
-    this.undoStack.push(this.snapshot());
-    this.redoStack = [];
-    mutate();
-    if (this.undoStack.length > 100) this.undoStack.shift();
-  }
-
-  abstract isGiven(index: number): boolean;
-  abstract conflicts(): Set<number>;
-  abstract isSolved(): boolean;
-
-  /** Whether `value` (0 = empty) may be placed at `index`. Override to add range rules. */
-  protected allows(_index: number, _value: number): boolean {
-    return true;
-  }
+  isGiven(index: number): boolean { return this.view.fixed[index]; }
+  conflicts(): Set<number> { return new Set(this.view.conflicts); }
+  isSolved(): boolean { return this.view.solved; }
+  hasProgress(): boolean { return this.view.progress; }
+  get maxDigit(): number { return this.view.maxDigit; }
+  hint(): number | null { return this.apply({ kind: 'hint' }).hint; }
 
   input(index: number, value: number): boolean {
-    if (this.isGiven(index) || !this.allows(index, value)) return false;
-    this.commit(() => {
-      this.cells[index] = value;
-      this.notes[index].clear();
-    });
-    return true;
+    return this.apply({ kind: 'input', index, value }).accepted;
   }
 
   erase(index: number): boolean {
-    if (this.isGiven(index)) return false;
-    this.commit(() => {
-      this.cells[index] = 0;
-      this.notes[index].clear();
-    });
-    return true;
+    return this.apply({ kind: 'erase', index }).accepted;
   }
 
-  toggleNote(index: number, digit: number): boolean {
-    if (this.isGiven(index) || this.cells[index] !== 0) return false;
-    this.commit(() => {
-      if (this.notes[index].has(digit)) this.notes[index].delete(digit);
-      else this.notes[index].add(digit);
-    });
-    return true;
+  toggleNote(index: number, value: number): boolean {
+    return this.apply({ kind: 'note', index, value }).accepted;
   }
 
-  /** Resume a saved game: replace cells + notes and drop undo/redo history. */
   restore(cells: number[], notes: [number, number[]][]): void {
-    this.cells = [...cells];
-    this.notes = this.notes.map(() => new Set<number>());
-    for (const [i, ds] of notes) if (this.notes[i]) this.notes[i] = new Set(ds);
-    this.undoStack = [];
-    this.redoStack = [];
+    this.apply({ kind: 'restore', cells, notes });
   }
 
-  undo(): void {
-    const s = this.undoStack.pop();
-    if (!s) return;
-    this.redoStack.push(this.snapshot());
-    this.restoreSnapshot(s);
-  }
-
-  redo(): void {
-    const s = this.redoStack.pop();
-    if (!s) return;
-    this.undoStack.push(this.snapshot());
-    this.restoreSnapshot(s);
-  }
+  undo(): void { this.apply({ kind: 'undo' }); }
+  redo(): void { this.apply({ kind: 'redo' }); }
 }

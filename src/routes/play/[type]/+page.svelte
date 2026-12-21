@@ -46,7 +46,7 @@
     currentSolutionStr = res.solution;
     loadedType = puzzleType;
     const game = entry.makeGame(res.instance, res.solution);
-    store.load(game, entry.hintProvider(res.instance));
+    store.load(game);
     loading = false;
     persist();
   }
@@ -81,8 +81,7 @@
       currentSolutionStr = saved.solution;
       loadedType = puzzleType;
       recorded = saved.recorded; // counted once, durably — survives an un-solve + reload
-      store.load(game, entry.hintProvider(saved.instance), saved.elapsedMs);
-      store.hintsUsed = saved.hintsUsed;
+      store.load(game, saved.elapsedMs, saved.hintsUsed);
       if (saved.solved) store.stopTimer();
       loading = false;
       return true;
@@ -103,7 +102,7 @@
 
   const conflicts = $derived(store.game && store.tick >= 0 ? store.game.conflicts() : new Set<number>());
   const solved = $derived(store.game && store.tick >= 0 ? store.game.isSolved() : false);
-  const maxDigit = $derived(entry && currentInstanceStr ? entry.maxDigit(currentInstanceStr) : 9);
+  const maxDigit = $derived(store.game?.maxDigit ?? 9);
 
   // Count a solve exactly once: only on the live transition to solved, never when a finished
   // board is resumed from storage (recorded is preset true in that case).
@@ -121,9 +120,7 @@
   // throw away real work). Givens don't count; notes do.
   const hasProgress = $derived.by(() => {
     void store.tick;
-    const g = store.game;
-    if (!g) return false;
-    return g.cells.some((v, i) => v !== 0 && !g.isGiven(i)) || g.notes.some((n) => n.size > 0);
+    return store.game?.hasProgress() ?? false;
   });
 
   // Difficulty awaiting confirmation before we discard an in-progress board.
@@ -254,7 +251,7 @@
 
       <div class="diffs">
         {#each ['easy', 'medium', 'hard', 'expert'] as d (d)}
-          <button class="btn" class:is-active={difficulty === d} onclick={() => requestNewGame(d as Difficulty)}>{difficultyLabel(d)}</button>
+          <button class={['btn', { 'is-active': difficulty === d }]} onclick={() => requestNewGame(d as Difficulty)}>{difficultyLabel(d)}</button>
         {/each}
       </div>
     {/if}

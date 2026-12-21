@@ -10,13 +10,13 @@ export class GameStore {
   tick = $state(0);
   private timer: ReturnType<typeof setInterval> | null = null;
   private startedAt = 0;
-  private hintProvider: ((cells: number[]) => number | null) | null = null;
 
-  load(game: PlayableGame, hintProvider: (cells: number[]) => number | null, elapsedMs = 0): void {
+  load(game: PlayableGame, elapsedMs = 0, hintsUsed = 0): void {
     this.game = game;
-    this.hintProvider = hintProvider;
+    this.selected = null;
+    this.noteMode = false;
     this.elapsedMs = elapsedMs;
-    this.hintsUsed = 0;
+    this.hintsUsed = hintsUsed;
     this.tick = 0;
     this.startTimer();
   }
@@ -51,8 +51,8 @@ export class GameStore {
   redo(): void { this.game?.redo(); this.bump(); }
 
   hint(): void {
-    if (!this.game || !this.hintProvider) return;
-    const cellIndex = this.hintProvider(this.game.cells);
+    if (!this.game) return;
+    const cellIndex = this.game.hint();
     if (cellIndex !== null) { this.selected = cellIndex; this.hintsUsed += 1; }
   }
 }

@@ -43,7 +43,7 @@
 
   const conflicts = $derived(store.game && store.tick >= 0 ? store.game.conflicts() : new Set<number>());
   const solved = $derived(store.game && store.tick >= 0 ? store.game.isSolved() : false);
-  const maxDigit = $derived(entry && currentInstanceStr ? entry.maxDigit(currentInstanceStr) : 9);
+  const maxDigit = $derived(store.game?.maxDigit ?? 9);
 
   // Count a solve exactly once: live transition only, never on resuming an already-finished daily.
   $effect(() => {
@@ -69,7 +69,7 @@
     currentSolutionStr = res.solution;
     loadedType = type;
     const game = entryNow.makeGame(res.instance, res.solution);
-    store.load(game, entryNow.hintProvider(res.instance));
+    store.load(game);
     loading = false;
     persist();
   }
@@ -102,8 +102,7 @@
       currentSolutionStr = saved.solution;
       loadedType = puzzleType;
       recorded = saved.recorded;
-      store.load(game, entry.hintProvider(saved.instance), saved.elapsedMs);
-      store.hintsUsed = saved.hintsUsed;
+      store.load(game, saved.elapsedMs, saved.hintsUsed);
       if (saved.solved) store.stopTimer();
       loading = false;
       return true;
