@@ -1,3 +1,4 @@
+import { call } from '#game';
 import type { Difficulty, PuzzleType } from '../engine/core/types';
 import type { WorkerRequest, WorkerResponse } from '../worker/protocol';
 
@@ -9,7 +10,7 @@ export interface Transport {
   dispose?(): void;
 }
 
-export interface BakedPuzzle {
+interface BakedPuzzle {
   type: string;
   requested: Difficulty;
   achieved: Difficulty;
@@ -28,18 +29,9 @@ interface PuzzleResult {
   source: 'live' | 'baked';
 }
 
-export interface ServiceOpts {
+interface ServiceOpts {
   timeoutMs?: number;
   bundle?: Bundle | null;
-}
-
-const RANK: Record<Difficulty, number> = { easy: 1, medium: 2, hard: 3, expert: 4 };
-
-/** Tiny deterministic string hash (engine-free, no Math.random — keeps SSR/replay stable). */
-function hashSeed(s: string): number {
-  let h = 0;
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
-  return h;
 }
 
 export function pickFromBundle(
@@ -49,12 +41,11 @@ export function pickFromBundle(
   seed: string
 ): PuzzleResult | null {
   if (!bundle) return null;
-  const candidates = bundle.puzzles.filter((p) => p.type === puzzle);
-  if (candidates.length === 0) return null;
-  const dist = (p: BakedPuzzle) => Math.abs(RANK[p.achieved] - RANK[difficulty]);
-  const best = candidates.reduce((b, p) => (dist(p) < dist(b) ? p : b), candidates[0]);
-  const close = candidates.filter((p) => dist(p) === dist(best));
-  const pick = close[hashSeed(seed) % close.length];
+  const entries = bundle.puzzles.map(p => [p.type, p.achieved]);
+  const units = Array.from({ length: seed.length }, (_, i) => seed.charCodeAt(i));
+  const index = call<number | null>('fallback', [entries, puzzle, difficulty, units]);
+  if (index === null) return null;
+  const pick = bundle.puzzles[index];
   return { instance: pick.instance, solution: pick.solution, achievedDifficulty: pick.achieved, source: 'baked' };
 }
 

@@ -1,5 +1,6 @@
 //! Deterministic game rules. Call the typed API directly or use the same
 //! JSON protocol in native replay, WebAssembly and browser tests.
+pub mod app;
 pub mod dlx;
 pub mod grecolatin;
 pub mod kakuro;
@@ -46,6 +47,10 @@ pub fn generate(puzzle: Puzzle, difficulty: Band, seed: &str) -> Result<Board, S
 #[derive(Deserialize)]
 #[serde(tag = "op", content = "args", rename_all = "camelCase")]
 enum Request {
+    Daily(app::Link),
+    DecodeShare(String),
+    Elapsed(u64),
+    Fallback(Vec<(String, Band)>, String, Band, Vec<u16>),
     Generate(Puzzle, Band, String),
     Seed(Vec<u16>),
     Draw(Rng),
@@ -110,6 +115,12 @@ fn encode(value: impl Serialize) -> Result<String, String> {
 pub fn dispatch(json: &[u8]) -> Result<String, String> {
     let request = serde_json::from_slice(json).map_err(|e| e.to_string())?;
     match request {
+        Request::Daily(link) => encode(link.daily()),
+        Request::DecodeShare(hash) => encode(app::Link::decode(&hash)),
+        Request::Elapsed(ms) => encode(app::elapsed(ms)),
+        Request::Fallback(entries, puzzle, target, seed) => {
+            encode(app::fallback(&entries, &puzzle, target, &seed))
+        }
         Request::Generate(puzzle, band, seed) => encode(generate(puzzle, band, &seed)?),
         Request::Seed(units) => encode(Rng::from_units(&units)),
         Request::Draw(mut rng) => encode((rng.word(), rng)),
