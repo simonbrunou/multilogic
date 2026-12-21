@@ -80,6 +80,15 @@ fn duplicates(conflicts: &mut Vec<usize>, cells: impl Iterator<Item = (usize, u8
 
 pub fn validate_grid(n: usize, cells: &[u8]) -> Validation {
     let mut conflicts = Vec::new();
+    if !(1..=9).contains(&n) {
+        return Validation {
+            complete: false,
+            valid: false,
+            score: 0.0,
+            conflicts,
+        };
+    }
+    let cells = &cells[..cells.len().min(n * n)];
     let filled = cells.iter().filter(|&&v| v != 0).count();
     let pairs: Vec<_> = cells.iter().map(|&v| Pair::decode(v, n)).collect();
     for columns in [false, true] {
@@ -89,7 +98,7 @@ pub fn validate_grid(n: usize, cells: &[u8]) -> Validation {
                 duplicates(
                     &mut conflicts,
                     indices.clone().filter_map(|i| {
-                        let p = pairs[i]?;
+                        let p = pairs.get(i).copied().flatten()?;
                         Some((i, if letter { p.b } else { p.a }))
                     }),
                 );
@@ -456,6 +465,13 @@ pub fn generate(rng: &mut Rng, target: Band, n: usize) -> Result<Generated<Insta
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn empty_state_before_the_board_loads() {
+        let result = validate_grid(5, &[]);
+        assert!(result.valid && !result.complete && result.conflicts.is_empty());
+        assert_eq!(result.score, 0.0);
+    }
+
     #[test]
     fn supported_orders_are_orthogonal_squares() {
         for n in [3, 4, 5, 7, 8, 9] {
