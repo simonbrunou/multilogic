@@ -50,6 +50,29 @@ type Snapshot = SavedGame | SavedGreco;
 type Reason = 'new' | 'edit' | 'leave';
 interface Write { save: Snapshot; count: boolean }
 
+// Serialize saves across tabs, including updates to their shared statistics.
+// A page can unload while the lock is pending. Finish that write synchronously
+// on pagehide, and never apply it again if the browser restores the page.
+async function writeBeforeExit(commit: () => Snapshot | null): Promise<Snapshot | null> {
+  if (typeof window === 'undefined') return commit();
+  let result: Snapshot | null | undefined;
+  function apply() {
+    if (result === undefined) result = commit();
+    return result;
+  }
+  try {
+    if (navigator.locks) {
+      window.addEventListener('pagehide', apply, { once: true });
+      return await navigator.locks.request('ml:save', apply);
+    }
+  } catch (e) {
+    if (!(e instanceof DOMException)) throw e;
+  } finally {
+    window.removeEventListener('pagehide', apply);
+  }
+  return apply();
+}
+
 // Browsers can deny the localStorage getter even before the first read.
 export function browserStorage() {
   try { return createStorage(localStorage); } catch { return null; }
@@ -97,18 +120,8 @@ export function createStorage(backend: StorageLike) {
     return {
       get saved() { return seen; },
       refresh() { seen = latest(); return seen; },
-      async persist(next: Snapshot, reason: Reason): Promise<Snapshot | null> {
-        // Slots share a statistics record. Serialize the entire read/decide/write
-        // sequence across tabs when the browser provides Web Locks.
-        const apply = () => commit(next, reason);
-        try {
-          if (typeof navigator !== 'undefined' && navigator.locks) {
-            return await navigator.locks.request('ml:save', apply);
-          }
-        } catch (e) {
-          if (!(e instanceof DOMException)) throw e;
-        }
-        return apply();
+      persist(next: Snapshot, reason: Reason) {
+        return writeBeforeExit(() => commit(next, reason));
       }
     };
   }

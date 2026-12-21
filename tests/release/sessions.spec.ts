@@ -131,3 +131,34 @@ test('the game remains usable if local storage is denied', async ({ page }) => {
   await page.keyboard.press(original.solution[0]);
   await expect(cell).toContainText(original.solution[0]);
 });
+
+for (const finish of [false, true]) {
+  const action = finish ? 'win' : 'move';
+  test('reload keeps a queued ' + action + ' while another tab holds the save lock', async ({ context, page }) => {
+    const slot = 'play:sudoku';
+    await nearlyFinished(page, slot, 'expert');
+    await page.goto('/play/sudoku');
+    const cell = page.locator('[data-cell="0"]');
+    await cell.click();
+    const other = await context.newPage();
+    await other.goto('/');
+    await other.evaluate(() => new Promise<void>(ready => {
+      void navigator.locks.request('ml:save', () => new Promise<void>(resolve => {
+        window.addEventListener('release-save', () => resolve(), { once: true });
+        ready();
+      }));
+    }));
+    const key = finish ? original.solution[0] : '1';
+    try {
+      await page.keyboard.press(key);
+      await expect(cell).toContainText(key);
+      expect((await board(other, slot)).cells[0]).toBe(0);
+      await page.reload();
+    } finally {
+      await other.evaluate(() => window.dispatchEvent(new Event('release-save')));
+    }
+    await expect(cell).toContainText(key);
+    expect((await board(page, slot)).cells[0]).toBe(Number(key));
+    expect(await wins(page, 'expert')).toBe(Number(finish));
+  });
+}
