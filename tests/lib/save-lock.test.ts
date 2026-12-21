@@ -70,6 +70,35 @@ it('waits for both a move and its statistics when storage events arrive separate
   expect(held.size).toBe(0);
 });
 
+for (const [first, second] of [[key, 'ml:stats'], ['ml:stats', key]]) {
+  it('rechecks ' + first + ' if its value changed while waiting for ' + second, async () => {
+    browser();
+    const writer = tab();
+    const reader = tab();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    writer.setItem(first, 'original');
+    reader.setItem(first, 'original');
+    await writeBeforeExit(writer, key, () => writer.setItem(first, 'intermediate'));
+    await writeBeforeExit(writer, key, () => writer.setItem(second, 'ready'));
+    await writeBeforeExit(writer, key, () => writer.setItem(first, 'original'));
+
+    const commit = vi.fn(() => [reader.getItem(first), reader.getItem(second)]);
+    const saving = writeBeforeExit(reader, key, commit);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(commit).not.toHaveBeenCalled();
+    reader.setItem(first, 'intermediate');
+    window.dispatchEvent(new Event('storage'));
+    reader.setItem(second, 'ready');
+    window.dispatchEvent(new Event('storage'));
+    await new Promise(resolve => setImmediate(resolve));
+    expect(commit).not.toHaveBeenCalled();
+    reader.setItem(first, 'original');
+    window.dispatchEvent(new Event('storage'));
+    expect(await saving).toEqual(['original', 'ready']);
+    expect(commit).toHaveBeenCalledOnce();
+  });
+}
+
 it('uses the current value after a direct write and retires superseded locks', async () => {
   const { held } = browser();
   const writer = tab();

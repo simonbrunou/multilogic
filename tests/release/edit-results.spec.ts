@@ -8,10 +8,11 @@ const url = '/daily/sudoku#sudoku:' + date;
 const cell = (page: Page) => page.locator('[data-cell="0"]');
 const at = (seconds: number) => new Date(Date.parse(date + 'T12:00:00Z') + seconds * 1000);
 
-async function start(page: Page, other: Page) {
+async function start(page: Page, other: Page, joinAt = 0) {
   await page.clock.setFixedTime(at(0));
   await nearlyFinished(page, slot, 'daily', 0);
   for (const tab of [page, other]) {
+    if (tab === other && joinAt) await page.clock.setFixedTime(at(joinAt));
     await tab.goto(url);
     await cell(tab).click();
   }
@@ -230,27 +231,40 @@ for (const missing of ['pruned save', 'denied read']) {
   });
 }
 
-for (const undo of [false, true]) {
-  const action = undo ? 'a rejected win and Undo' : 'a rejected win';
-  test('returning to the daily keeps the time spent waiting for ' + action, async ({ context, page }) => {
+const returns = [
+  { joinAt: 0, undo: 'none' },
+  { joinAt: 0, undo: 'second' },
+  { joinAt: 10, undo: 'none' },
+  { joinAt: 10, undo: 'second' },
+  { joinAt: 10, undo: 'both' }
+] as const;
+
+for (const { joinAt, undo } of returns) {
+  const action = { none: 'a rejected win', second: 'a rejected win and Undo', both: 'a rejected win and two Undos' };
+  const suffix = joinAt ? ' after joining late' : '';
+  test('returning to the daily keeps the time spent waiting for ' + action[undo] + suffix, async ({ context, page }) => {
     const other = await context.newPage();
-    await start(page, other);
+    await start(page, other, joinAt);
     await page.clock.setFixedTime(at(10));
-    await expect(other.getByRole('timer')).toContainText('0:10');
+    await expect(page.getByRole('timer')).toContainText('0:10');
+    await expect(other.getByRole('timer')).toContainText(joinAt ? '0:00' : '0:10');
     const gate = await holdSave(page);
     await gate.evaluate(state => state.acquired);
     await page.keyboard.press('1');
     await other.keyboard.press(original.solution[0]);
-    if (undo) await other.getByRole('button', { name: 'Undo' }).click();
+    if (undo === 'both') await page.getByRole('button', { name: 'Undo' }).click();
+    if (undo !== 'none') await other.getByRole('button', { name: 'Undo' }).click();
     const leave = async (tab: Page) => {
       await tab.locator('header a[href="/daily"]').click();
       await expect(tab.locator('a[href="/daily/sudoku"]')).toBeVisible();
     };
     await leave(page);
-    expect(await saveOrder(page)).toEqual(undo ? [true, false, false, true] : [true, false, true]);
+    const order = { none: [true, false, true], second: [true, false, false, true], both: [true, false, true, false, true] };
+    expect(await saveOrder(page)).toEqual(order[undo]);
     await other.clock.setFixedTime(at(30));
     await gate.evaluate(state => state.release());
-    await expect(cell(other)).toHaveText('1');
+    await other.evaluate(() => navigator.locks.request('ml:save', () => {}));
+    await expect(cell(other)).toHaveText(undo === 'both' ? '' : '1');
     await other.clock.setFixedTime(at(45));
     await expect(other.getByRole('timer')).toContainText('0:45');
     await leave(other);
@@ -262,5 +276,8 @@ for (const undo of [false, true]) {
     await other.keyboard.press(original.solution[0]);
     await expect(other.locator('.solved .time')).toContainText('0:45');
     expect(await wins(other, 'daily')).toBe(1);
+    expect(await shareWinningTime(other)).toContain(' · 0:45 · ');
+    await other.reload();
+    await expect(other.locator('.solved .time')).toContainText('0:45');
   });
 }

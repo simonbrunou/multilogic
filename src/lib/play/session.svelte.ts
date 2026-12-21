@@ -48,6 +48,14 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     follow();
   }
 
+  function resumePlay() {
+    if (!clock) return;
+    // Restart a stopped timer first to clear the pending finish. A tab that
+    // joined late can have an earlier shared start than its local timer.
+    store.resumeTimer();
+    store.advanceClock(clock.atEdit(store.elapsedNow(), false));
+  }
+
   function showEdit(next: Snapshot, accepted: number | undefined, collision?: Snapshot | null) {
     if (accepted !== undefined) {
       // Rust can accept a longer time while the edit waits for the save lock.
@@ -61,7 +69,7 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     // A competing edit can turn an attempted win back into an active game.
     if (solved) leaveClock();
     // An intervening Undo can supersede a rejected finish without a restore.
-    else if (clock) store.resumeTimer();
+    else resumePlay();
   }
 
   async function persist(reason: 'new' | 'leave' | 'edit') {
@@ -92,7 +100,7 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
       const win = active?.slot?.follow(save => {
         // A rejected finish stopped the display while the save was waiting.
         // Include that time before restore starts the clock at the new position.
-        if (clock && rejected && !save.recorded) store.resumeTimer();
+        if (rejected && !save.recorded) resumePlay();
         const elapsedMs = save.recorded ? save.elapsedMs : Math.max(save.elapsedMs, store.elapsedNow());
         store.restore({ ...save, elapsedMs });
         if (save.recorded) {

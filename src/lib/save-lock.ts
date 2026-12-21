@@ -34,7 +34,7 @@ async function waitForCurrent(backend: StorageLike, key: string, signal: AbortSi
     const replaced = await navigator.locks.request(marker(key, value), { ifAvailable: true }, lock => lock === null);
     // More than one write may have run since the last storage event.
     if (value !== read(backend, key)) continue;
-    if (!replaced) return;
+    if (!replaced) return value;
     await changed(backend, key, value, signal);
   }
 }
@@ -46,7 +46,12 @@ async function waitForStorage(backend: StorageLike, keys: string[], signal: Abor
   const timer = setTimeout(stop, 500);
   signal.addEventListener('abort', stop);
   try {
-    await Promise.all(keys.map(key => waitForCurrent(backend, key, wait.signal).catch(() => {})));
+    while (!wait.signal.aborted) {
+      const checked = await Promise.all(keys.map(key => waitForCurrent(backend, key, wait.signal).catch(() => undefined)));
+      // The board can change while statistics are pending, or vice versa.
+      // Check the pair together, keeping the original deadline.
+      if (checked.every((value, i) => value === undefined || value === read(backend, keys[i]))) break;
+    }
   } finally {
     signal.removeEventListener('abort', stop);
     clearTimeout(timer);
