@@ -207,3 +207,19 @@ test('two tabs defer an upgrade, accept it and roll back with v3 saves', async (
     active = next;
   }
 });
+
+test('a new deep link stays on the active release while an update waits', async ({ context, page, publish }) => {
+  await publish(candidate);
+  await page.goto(origin);
+  await activated(page, candidate);
+  await publish(old);
+  await update(page);
+  const later = await context.newPage();
+  await open(later, 'tectonic');
+  expect(await visibleVersion(later)).toBe(version(candidate));
+  await expect(later.locator('.update button')).toBeVisible();
+  await context.setOffline(true);
+  await later.reload();
+  await expect(later.getByRole('grid')).toBeVisible();
+  expect(await visibleVersion(later)).toBe(version(candidate));
+});

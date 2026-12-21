@@ -2,10 +2,8 @@
 // (with a baked fallback bundle), so once the shell + assets are cached it works fully offline.
 //
 // Strategy: precache this build's app shell, hashed assets, static files (incl.
-// puzzles.bundle.json), and prerendered pages; serve them cache-first. For anything else,
-// go to the network and fall back to cache; for a navigation that misses (an offline deep
-// link to a client-rendered route like /play/sudoku) serve the cached app shell so the SPA
-// router can take over. Activation waits for a cold start or explicit acceptance.
+// puzzles.bundle.json), and prerendered pages. Deep links use the same release as the
+// active worker even while a new version waits for acceptance.
 
 import { version } from '$app/env';
 import { assets, immutable, prerendered } from '$app/manifest';
@@ -66,6 +64,11 @@ sw.addEventListener('fetch', (event) => {
       if (PRECACHE.includes(url.pathname)) {
         const hit = await cache.match(url.pathname);
         if (hit) return hit;
+      }
+
+      if (event.request.mode === 'navigate' && /^\/(?:play|daily)\//.test(url.pathname)) {
+        const shell = await cache.match('/');
+        if (shell) return shell;
       }
 
       try {
