@@ -1,10 +1,12 @@
 //! Deterministic game rules. Call the typed API directly or use the same
 //! JSON protocol in native replay, WebAssembly and browser tests.
+pub mod dlx;
 pub mod grecolatin;
 pub mod kakuro;
 mod model;
 mod rng;
 mod search;
+pub mod sudoku;
 pub mod techniques;
 pub mod tectonic;
 #[cfg(target_arch = "wasm32")]
@@ -18,6 +20,14 @@ use serde::{Deserialize, Serialize};
 pub fn generate(puzzle: Puzzle, difficulty: Band, seed: &str) -> Result<Board, String> {
     let rng = &mut Rng::new(seed);
     match puzzle {
+        Puzzle::Sudoku => {
+            let g = sudoku::generate(rng, difficulty)?;
+            Ok(Board {
+                instance: model::digits(&g.instance.givens, ""),
+                solution: model::digits(&g.solution, ""),
+                achieved_difficulty: g.difficulty,
+            })
+        }
         Puzzle::Yakuso => yakuso::generate(rng, difficulty)?.board(","),
         Puzzle::Tectonic => tectonic::generate(rng, difficulty)?.board(","),
         Puzzle::Kakuro => kakuro::generate(rng, difficulty)?.board(","),
@@ -71,6 +81,14 @@ enum Request {
     KakuroTrace(kakuro::Instance),
     KakuroStep(kakuro::Instance, techniques::Position, usize),
     KakuroSolved(kakuro::Instance, techniques::Position),
+    ExactCover(usize, Vec<(usize, Vec<usize>)>, Option<usize>),
+    SudokuFull(Rng),
+    SudokuLayout,
+    SudokuColumns(usize, u8),
+    SudokuFromSolution(Vec<usize>),
+    SudokuCandidates(Vec<u8>),
+    SudokuStep(techniques::Position, sudoku::Technique),
+    SudokuTrace(Vec<u8>),
 }
 
 fn encode(value: impl Serialize) -> Result<String, String> {
@@ -85,6 +103,14 @@ pub fn dispatch(json: &[u8]) -> Result<String, String> {
         Request::Draw(mut rng) => encode((rng.word(), rng)),
         Request::Shuffle(mut rng, n) => encode((rng.order(n), rng)),
         Request::Build(puzzle, mut rng, band, single, size) => match puzzle {
+            Puzzle::Sudoku => {
+                let game = if single {
+                    Ok(sudoku::candidate(&mut rng, band))
+                } else {
+                    sudoku::generate(&mut rng, band)
+                };
+                encode((game, rng))
+            }
             Puzzle::Kakuro => {
                 let game = if single {
                     kakuro::candidate(&mut rng, size.unwrap_or((6, 6)))
@@ -151,5 +177,19 @@ pub fn dispatch(json: &[u8]) -> Result<String, String> {
             encode((changed, position))
         }
         Request::KakuroSolved(p, pos) => encode(kakuro::Layout::new(&p, true).solved(&pos)),
+        Request::ExactCover(columns, rows, limit) => {
+            let mut cover = dlx::Dlx::new(columns);
+            for (id, columns) in rows {
+                cover.add_row(id, &columns)?;
+            }
+            encode(cover.solve(limit.unwrap_or(usize::MAX)))
+        }
+        Request::SudokuFull(mut rng) => encode((sudoku::full_grid(&mut rng), rng)),
+        Request::SudokuLayout => encode(&*sudoku::LAYOUT),
+        Request::SudokuColumns(i, d) => encode(sudoku::columns(i, d)),
+        Request::SudokuFromSolution(rows) => encode(sudoku::from_solution(&rows)),
+        Request::SudokuCandidates(grid) => encode(sudoku::position(&grid).cand),
+        Request::SudokuStep(position, technique) => encode(sudoku::step(&position, technique)),
+        Request::SudokuTrace(grid) => encode(sudoku::trace(&grid)),
     }
 }

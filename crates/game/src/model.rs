@@ -8,6 +8,7 @@ pub enum Puzzle {
     Tectonic,
     Grecolatin,
     Kakuro,
+    Sudoku,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -17,6 +18,7 @@ pub enum Instance {
     Tectonic(crate::tectonic::Instance),
     Grecolatin(crate::grecolatin::Instance),
     Kakuro(crate::kakuro::Instance),
+    Sudoku(crate::sudoku::Instance),
 }
 
 #[derive(Deserialize)]
@@ -32,6 +34,7 @@ impl Instance {
             Self::Tectonic(p) => p.solve(limit),
             Self::Grecolatin(p) => p.solve(limit),
             Self::Kakuro(p) => p.solve(limit),
+            Self::Sudoku(p) => p.solve(limit),
         }
     }
 
@@ -41,6 +44,7 @@ impl Instance {
             Self::Tectonic(p) => p.hint(cells),
             Self::Grecolatin(p) => p.hint(cells),
             Self::Kakuro(p) => p.hint(cells),
+            Self::Sudoku(p) => p.hint(cells),
         }
     }
 
@@ -50,6 +54,7 @@ impl Instance {
             Self::Tectonic(p) => p.rate(),
             Self::Grecolatin(p) => p.rate(),
             Self::Kakuro(p) => p.rate(),
+            Self::Sudoku(p) => p.rate(),
         }
     }
 
@@ -57,6 +62,12 @@ impl Instance {
         let i = edit.index as usize;
         let v = edit.value;
         match self {
+            Self::Sudoku(p) => match p.givens.get(i) {
+                None => Some("index out of range".into()),
+                Some(1..) => Some("cell is a given".into()),
+                _ if !(0..=9).contains(&v) => Some("value must be 1-9".into()),
+                _ => None,
+            },
             Self::Kakuro(p) => match p.black.get(i) {
                 None => Some("index out of range".into()),
                 Some(true) => Some("cell is a wall".into()),

@@ -4,7 +4,7 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 struct Example {
     #[serde(rename = "type")]
-    kind: String,
+    kind: Puzzle,
     difficulty: Band,
     seed: String,
     instance: String,
@@ -18,14 +18,11 @@ fn original_boards() {
         serde_json::from_str(include_str!("../../../tests/compat/replays.json")).unwrap();
     let mut count = 0;
     for row in rows {
-        let Ok(puzzle) = serde_json::from_value::<Puzzle>(row.kind.clone().into()) else {
-            continue;
-        };
-        let board = generate(puzzle, row.difficulty, &row.seed).unwrap();
+        let board = generate(row.kind, row.difficulty, &row.seed).unwrap();
         assert_eq!(board.instance, row.instance, "{}", row.seed);
         assert_eq!(board.solution, row.solution);
         assert_eq!(board.achieved_difficulty, row.achieved);
         count += 1;
     }
-    assert_eq!(count, 20);
+    assert_eq!(count, 25);
 }

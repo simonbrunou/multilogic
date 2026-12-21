@@ -1,3 +1,4 @@
+import { call } from '#game';
 import { Dlx } from '../../core/dlx';
 import type { SudokuGrid } from './types';
 
@@ -25,13 +26,7 @@ export function gridToString(g: SudokuGrid): string {
  * rowId encodes the placement as (r*9+c)*9 + (d-1) so a solution maps back to a grid.
  */
 export function candidateColumns(r: number, c: number, d: number): number[] {
-  const box = Math.floor(r / 3) * 3 + Math.floor(c / 3);
-  return [
-    r * 9 + c,
-    81 + r * 9 + (d - 1),
-    162 + c * 9 + (d - 1),
-    243 + box * 9 + (d - 1)
-  ];
+  return call('sudokuColumns', [r * 9 + c, d]);
 }
 
 export function rowIdFor(r: number, c: number, d: number): number {
@@ -69,10 +64,5 @@ export function buildDlx(grid: SudokuGrid): Dlx {
 
 /** Convert a DLX solution (list of rowIds) back into a solved grid. */
 export function gridFromSolution(rowIds: number[]): SudokuGrid {
-  const g = new Array(CELLS).fill(0);
-  for (const id of rowIds) {
-    const { r, c, d } = decodeRowId(id);
-    g[r * 9 + c] = d;
-  }
-  return g;
+  return call('sudokuFromSolution', rowIds);
 }
