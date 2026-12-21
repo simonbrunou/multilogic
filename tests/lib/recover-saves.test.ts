@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createStorage, type SavedGame } from '../../src/lib/storage';
+import { createStorage, type SavedGame, type StorageLike } from '../../src/lib/storage';
 
 const slot = 'daily:sudoku:2026-12-20';
 const key = 'ml:game:' + slot;
@@ -14,7 +14,7 @@ function setup(blocked?: (data: SavedGame) => boolean) {
   const values = new Map<string, string>();
   const full = new Set<string>();
   const unreadable = new Set<string>();
-  const storage = createStorage({
+  const backend: StorageLike = {
     getItem(k) {
       if (unreadable.has(k)) throw new DOMException('Denied', 'SecurityError');
       return values.get(k) ?? null;
@@ -26,10 +26,11 @@ function setup(blocked?: (data: SavedGame) => boolean) {
       values.set(k, v);
     },
     removeItem: k => { values.delete(k); }
-  });
+  };
+  const storage = createStorage(backend);
   storage.saveGame(slot, start);
   const session = storage.open(slot, 'sudoku', true);
-  return { storage, full, unreadable, session };
+  return { storage, full, unreadable, session, backend };
 }
 
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -98,6 +99,93 @@ it('rechecks the original position when a denied read becomes available', async 
   await session.persist(win, 'leave');
   expect(storage.loadGame(slot)).toEqual({ ...win, recorded: true });
   expect(storage.getStats('sudoku', 'daily')).toEqual(score);
+});
+
+it.each(['move', 'win', 'deletion'])('rechecks a peer %s after a denied first save read', async action => {
+  const { storage, backend, unreadable } = setup();
+  storage.clearGame(slot);
+  const local = storage.open(slot, 'sudoku', true);
+  const other = storage.open(slot, 'sudoku', true);
+  await other.persist(start, 'new');
+  const insertion = { storageArea: backend, key, oldValue: null, newValue: backend.getItem(key) };
+  unreadable.add(key);
+  expect(local.changed(insertion as StorageEvent)).toBe(true);
+  await local.persist(start, 'new');
+  if (action !== 'move') await local.persist(win, 'edit');
+  unreadable.clear();
+  expect(storage.loadGame(slot)).toEqual(start);
+  expect(storage.getStats('sudoku', 'daily').solved).toBe(0);
+
+  const restore = vi.fn();
+  if (action === 'move') {
+    await other.persist(move, 'edit');
+    local.follow(restore);
+    expect(restore).toHaveBeenCalledExactlyOnceWith(move);
+    const next = { ...move, hintsUsed: move.hintsUsed + 1 };
+    await local.persist(next, 'edit');
+    expect(storage.loadGame(slot)).toEqual(next);
+  } else if (action === 'win') {
+    const peer = { ...win, elapsedMs: 30000 };
+    await other.persist(peer, 'edit');
+    expect(local.follow(restore)).toEqual({ ...peer, recorded: true });
+    expect(restore).not.toHaveBeenCalled();
+    await other.persist(move, 'edit');
+    local.follow(restore);
+    expect(restore).toHaveBeenCalledExactlyOnceWith({ ...move, elapsedMs: 30000, recorded: true });
+    expect(storage.getStats('sudoku', 'daily')).toEqual({ solved: 1, totalMs: 30000, bestMs: 30000 });
+  } else {
+    storage.clearGame(slot);
+    await local.persist(win, 'leave');
+    expect(storage.loadGame(slot)).toBeNull();
+    expect(storage.getStats('sudoku', 'daily').solved).toBe(0);
+  }
+});
+
+it.each(['unchanged', 'later clock', 'peer note', 'replacement', 'counted Undo'])(
+  'retries edits to an unsaved start against the first stored position, %s', async action => {
+    const { storage, unreadable } = setup();
+    storage.clearGame(slot);
+    const original = { ...start, notes: [], cells: Array.from(start.instance, Number), elapsedMs: 0, hintsUsed: 0 };
+    const local = storage.open(slot, 'sudoku', true);
+    unreadable.add(key);
+    await local.persist(original, 'new');
+    await local.persist(move, 'edit');
+    const saved: SavedGame = structuredClone(original);
+    if (action === 'later clock') saved.elapsedMs = 30000;
+    if (action === 'peer note') saved.notes = [[1, [1]]];
+    if (action === 'replacement') saved.instance = '0'.repeat(81);
+    if (action === 'counted Undo') saved.recorded = true;
+    storage.saveGame(slot, saved);
+    unreadable.clear();
+    const conflict = await local.persist(win, 'edit');
+    if (action === 'unchanged' || action === 'later clock') {
+      const elapsedMs = Math.max(win.elapsedMs, saved.elapsedMs);
+      expect(conflict).toBeNull();
+      expect(storage.loadGame(slot)).toEqual({ ...win, recorded: true, elapsedMs });
+      expect(storage.getStats('sudoku', 'daily')).toEqual({ solved: 1, totalMs: elapsedMs, bestMs: elapsedMs });
+    } else {
+      expect(conflict).toEqual(saved);
+      expect(storage.loadGame(slot)).toEqual(saved);
+      expect(storage.getStats('sudoku', 'daily').solved).toBe(0);
+    }
+  }
+);
+
+it('keeps unsaved notes when the first peer save only advances the clock', async () => {
+  const { storage, full } = setup();
+  storage.clearGame(slot);
+  const local = storage.open(slot, 'sudoku', true);
+  const blank = { ...start, notes: [], elapsedMs: 0 };
+  full.add(key);
+  await local.persist(blank, 'new');
+  await local.persist(start, 'edit');
+  full.clear();
+  storage.saveGame(slot, { ...blank, elapsedMs: 30000 });
+  const restore = vi.fn();
+  local.follow(restore);
+  expect(restore).not.toHaveBeenCalled();
+  await local.persist(start, 'leave');
+  expect(storage.loadGame(slot)).toEqual({ ...start, elapsedMs: 30000 });
 });
 
 it('does not recover a superseded move when Undo is queued at pagehide', async () => {

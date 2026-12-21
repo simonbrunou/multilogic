@@ -55,6 +55,7 @@ type Accepted = (elapsedMs: number) => void;
 interface Write { save: Snapshot; count: boolean }
 interface Unwritten {
   before: Snapshot | null;
+  initial?: Snapshot;
   next: Snapshot;
   reason: 'edit' | 'new';
   afterWin?: Snapshot;
@@ -148,26 +149,7 @@ export function createStorage(backend: StorageLike) {
       }
     }
 
-    function commit(next: Snapshot, reason: Reason | 'clock', accepted?: Accepted, retrying?: Unwritten): Snapshot | null {
-      if (state === 'pruned' || (state !== 'current' && reason !== 'new')) return null;
-      const stored = latest();
-      const before = retrying ? retrying.before : seen;
-      const retryWin = reason === 'edit' && retrying?.next.solved && next.solved;
-      // On a denied read, compute the local result from the last known
-      // position. Only a successful read can authorize a write.
-      const change = call<Write | null>('checkpoint', {
-        seen: before, stored: stored === undefined ? before : stored, hadSave, next, reason: retryWin ? 'retrywin' : reason
-      });
-      if (change === null) {
-        if (state === 'replacing') state = 'rejected';
-        return stored ?? null;
-      }
-      if (stored === undefined || !saveGame(slot, change.save)) {
-        if (reason === 'new' || reason === 'edit') {
-          unwritten = { before, next: change.save, reason, afterWin: retrying?.afterWin };
-        }
-        return null;
-      }
+    function accept(change: Write, accepted?: Accepted) {
       seen = change.save;
       state = 'current';
       hadSave = true;
@@ -177,6 +159,40 @@ export function createStorage(backend: StorageLike) {
         countWins();
       }
       accepted?.(seen.elapsedMs);
+    }
+
+    function checkpoint(next: Snapshot, reason: Reason | 'clock', stored: Snapshot | null | undefined, retrying?: Unwritten) {
+      // Another tab can create the same game while the first save fails.
+      // Ask Rust to check an edit against the initial position in that case.
+      const joining = stored && retrying?.initial;
+      const before = joining ?? (retrying ? retrying.before : seen);
+      const action = joining ? 'edit' : reason;
+      const retryWin = action === 'edit' && retrying?.next.solved && next.solved;
+      // A denied read can only produce a pending local position. Keep it
+      // even if an event announced another tab's first save. A retry must
+      // read the slot and check the original position before writing.
+      return call<Write | null>('checkpoint', {
+        seen: before, stored: stored === undefined ? before : stored,
+        hadSave: stored !== undefined && hadSave, next, reason: retryWin ? 'retrywin' : action
+      });
+    }
+
+    function commit(next: Snapshot, reason: Reason | 'clock', accepted?: Accepted, retrying?: Unwritten): Snapshot | null {
+      if (state === 'pruned' || (state !== 'current' && reason !== 'new')) return null;
+      const stored = latest();
+      const change = checkpoint(next, reason, stored, retrying);
+      if (change === null) {
+        if (state === 'replacing') state = 'rejected';
+        return stored ?? null;
+      }
+      if (stored === undefined || !saveGame(slot, change.save)) {
+        if (reason === 'new' || reason === 'edit') {
+          const guard = retrying ?? { before: seen, initial: reason === 'new' && !seen ? next : undefined };
+          unwritten = { ...guard, next: change.save, reason };
+        }
+        return null;
+      }
+      accept(change, accepted);
       return null;
     }
 
@@ -279,7 +295,7 @@ export function createStorage(backend: StorageLike) {
         // Compare Undo with the result on screen. The original position
         // remains the write guard even if the first save never succeeded.
         const update = call<'progress' | 'clock' | 'win' | null>('follow', {
-          seen: sharedWin ?? seen, saved, rejected: rejected?.attempted,
+          seen: sharedWin ?? seen ?? unwritten?.initial ?? null, saved, rejected: rejected?.attempted,
           pending: editor ?? sharedWin
         });
         if (!update) return localWin;

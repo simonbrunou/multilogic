@@ -528,6 +528,81 @@ function blockReads(page: Page, key: string) {
   }, key);
 }
 
+test('a denied read of the first peer save still lets the next digit survive reload', async ({ context, page }) => {
+  const peer = await context.newPage();
+  await page.clock.setFixedTime(at(0));
+  await prepareUnsavedDaily(page);
+  const reads = await blockReads(page, 'ml:game:' + slot);
+  await page.evaluate(() => { document.body.dataset.allowSave = 'yes'; });
+  await peer.goto(url);
+  await first(peer).click();
+  await expect(page.locator('body')).toHaveAttribute('data-read-denied', 'yes');
+  await page.keyboard.press('2');
+  await drain(page);
+  await expect(first(page)).toHaveText('2');
+  expect((await board(peer, slot)).cells[0]).toBe(0);
+  await reads.evaluate(restore => restore());
+  await peer.keyboard.press('1');
+  await expect(first(page)).toHaveText('1');
+  const next = page.locator('[data-cell="4"]');
+  await next.click();
+  await page.keyboard.press('9');
+  await drain(page);
+  await page.reload();
+  await expect(first(page)).toHaveText('1');
+  await expect(next).toHaveText('9');
+  expect(await wins(page, 'daily')).toBe(0);
+});
+
+test('the next digit survives recovery if the peer only opened the same daily', async ({ context, page }) => {
+  const peer = await context.newPage();
+  await page.clock.setFixedTime(at(0));
+  await prepareUnsavedDaily(page);
+  const reads = await blockReads(page, 'ml:game:' + slot);
+  await peer.goto(url);
+  await first(peer).click();
+  await expect(page.locator('body')).toHaveAttribute('data-read-denied', 'yes');
+  expect((await board(peer, slot)).cells.join('')).toBe(original.instance);
+  await reads.evaluate(restore => restore());
+  await page.evaluate(() => { document.body.dataset.allowSave = 'yes'; });
+  await page.keyboard.press('2');
+  await drain(page);
+  await expect(first(peer)).toHaveText('2');
+  await page.reload();
+  await expect(first(page)).toHaveText('2');
+  expect((await board(page, slot)).cells.join('')).toBe('2' + original.solution.slice(1));
+  expect(await wins(page, 'daily')).toBe(0);
+});
+
+test('a win during denied reads follows the counted time and Undo after recovery', async ({ context, page }) => {
+  const peer = await context.newPage();
+  await page.clock.setFixedTime(at(0));
+  await prepareUnsavedDaily(page);
+  await prepareUnsavedDaily(peer);
+  const reads = await blockReads(page, 'ml:game:' + slot);
+  for (const tab of [page, peer]) await tab.evaluate(() => { document.body.dataset.allowSave = 'yes'; });
+  await peer.clock.setFixedTime(at(10));
+  await peer.keyboard.press('1');
+  await expect(page.locator('body')).toHaveAttribute('data-read-denied', 'yes');
+  await page.clock.setFixedTime(at(20));
+  await page.keyboard.press(original.solution[0]);
+  await expect(page.locator('.solved .time')).toContainText('0:20');
+  expect(await wins(peer, 'daily')).toBe(0);
+  await reads.evaluate(restore => restore());
+  await peer.clock.setFixedTime(at(30));
+  await first(peer).click();
+  await peer.keyboard.press(original.solution[0]);
+  await expect(page.locator('.solved .time')).toContainText('0:30');
+  expect(await shareWinningTime(page)).toContain(' · 0:30 · ');
+  await peer.getByRole('button', { name: 'Undo' }).click();
+  await expect(first(page)).toHaveText('1');
+  await expect(page.locator('.solved')).toHaveCount(0);
+  await page.reload();
+  await expect(first(page)).toHaveText('1');
+  expect(await board(page, slot)).toMatchObject({ elapsedMs: 30000, recorded: true, solved: false });
+  expect(await wins(page, 'daily')).toBe(1);
+});
+
 test('a queued departure cannot recreate a daily after a denied read of the first win', async ({ context, page }) => {
   const peer = await context.newPage();
   const holder = await context.newPage();
@@ -565,10 +640,26 @@ test('a queued departure cannot recreate a daily after a denied read of the firs
   expect(await page.evaluate(k => localStorage.getItem(k), key)).toBeNull();
 });
 
-for (const state of ['finished', 'unfinished']) {
+async function delayClockQuery(page: Page) {
+  await page.addInitScript(() => {
+    const query = LockManager.prototype.query;
+    LockManager.prototype.query = async function () {
+      LockManager.prototype.query = query;
+      const locks = await query.call(this);
+      document.body.dataset.joining = 'yes';
+      await new Promise(resolve => window.addEventListener('resume-query', resolve, { once: true }));
+      return locks;
+    };
+  });
+  await page.reload();
+  await expect(page.locator('body')).toHaveAttribute('data-joining', 'yes');
+}
+
+for (const state of ['finished', 'unfinished', 'joining']) {
   test('a reopened daily starts its own clock while the ' + state + ' tab stays open', async ({ context, page }) => {
     const winner = await context.newPage();
     await open(page, winner);
+    if (state === 'joining') await delayClockQuery(page);
     await winner.clock.setFixedTime(at(30));
     await winner.keyboard.press(original.solution[0]);
     await expect(winner.locator('.solved .time')).toContainText('0:30');
@@ -589,6 +680,10 @@ for (const state of ['finished', 'unfinished']) {
     expect(await board(fresh, slot)).toMatchObject({ elapsedMs: 0, solved: false, recorded: false });
     await fresh.reload();
     await first(fresh).click();
+    if (state === 'joining') {
+      await page.evaluate(() => window.dispatchEvent(new Event('resume-query')));
+      await expect(first(page)).toBeVisible();
+    }
     await fresh.clock.setFixedTime(at(86405));
     await fillSudoku(fresh, 0);
     await expect(fresh.locator('.solved .time')).toContainText('0:05');

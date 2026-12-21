@@ -193,7 +193,14 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     });
     active = { type, slot, link };
     const sync = (event: StorageEvent) => {
-      if (slot?.changed(event) && active?.slot === slot) follow();
+      if (!slot?.changed(event) || active?.slot !== slot) return;
+      if (slot.pruned && clock && loading) {
+        // A joining tab already publishes its start. Detach it before a
+        // reopened link can inherit that time, even while the query waits.
+        leaveClock();
+        loading = false;
+      }
+      follow();
     };
     window.addEventListener('storage', sync);
     error = false;
