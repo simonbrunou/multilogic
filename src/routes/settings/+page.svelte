@@ -1,14 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { createStorage, type Settings } from '#lib/storage.js';
+  import { browserStorage, type Settings } from '#lib/storage.js';
   import { t } from '#lib/i18n/index.js';
   import { setTheme } from '#lib/theme.svelte.js';
   import LanguageSwitcher from '#lib/components/LanguageSwitcher.svelte';
   let settings = $state<Settings>({ highlightErrors: true, autoNotes: false, theme: 'light' });
-  let storage: ReturnType<typeof createStorage> | null = null;
+  let storage: ReturnType<typeof browserStorage> | null = null;
   onMount(() => {
-    storage = createStorage(localStorage);
-    settings = storage.getSettings();
+    storage = browserStorage();
+    if (storage) settings = storage.getSettings();
   });
   function save() { storage?.setSettings(settings); }
   function onTheme(e: Event) {

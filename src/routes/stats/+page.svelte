@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { createStorage, type Stats } from '#lib/storage.js';
+  import { browserStorage, type Stats } from '#lib/storage.js';
   import { formatTime } from '#lib/share.js';
   import { difficultyLabel, t } from '#lib/i18n/index.js';
   const diffs = ['easy', 'medium', 'hard', 'expert'];
   let rows = $state<{ d: string; s: Stats }[]>([]);
   onMount(() => {
-    const storage = createStorage(localStorage);
+    const storage = browserStorage();
+    if (!storage) return;
     rows = diffs.map((d) => ({ d, s: storage.getStats('sudoku', d) }));
   });
 </script>

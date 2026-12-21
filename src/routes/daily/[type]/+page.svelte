@@ -1,138 +1,33 @@
 <script lang="ts">
-  import { onMount, onDestroy, untrack } from 'svelte';
+  import { playSession } from '#lib/play/session.svelte.js';
   import { page } from '$app/state';
   import { GameStore } from '#lib/game.svelte.js';
-  import { generateInstance } from '#lib/load-instance.js';
-  import { createStorage } from '#lib/storage.js';
-  import { dailySeed, dailySlot, todayISO } from '#lib/daily.js';
-  import { shareText, encodeShare, decodeShare } from '#lib/share.js';
   import NumberPad from '#lib/components/NumberPad.svelte';
   import Toolbar from '#lib/components/Toolbar.svelte';
   import TimerView from '#lib/components/TimerView.svelte';
   import SolvedBanner from '#lib/components/SolvedBanner.svelte';
   import type { PuzzleType } from '../../../engine/core/types';
-  import type { Transport } from '#lib/puzzle-service.js';
   import { PLAY_UI } from '#lib/play/registry.js';
-  import type { SavedGame } from '#lib/storage.js';
-  import { t, puzzleTypeLabel, locale } from '#lib/i18n/index.js';
+  import { t, puzzleTypeLabel } from '#lib/i18n/index.js';
 
   const puzzleType = $derived(page.params.type as PuzzleType);
-  const entry = $derived(PLAY_UI[puzzleType]);
-
-  // Resolve date: from shared URL hash or today
-  function resolveDate(type: string): string {
-    if (typeof location !== 'undefined') {
-      const decoded = decodeShare(location.hash);
-      if (decoded && decoded.type === type) return decoded.date;
-    }
-    return todayISO(new Date());
-  }
-
+  const entry = $derived(Object.hasOwn(PLAY_UI, puzzleType) ? PLAY_UI[puzzleType] : undefined);
   const store = new GameStore();
-  let loading = $state(true);
-  let date = $state(todayISO(new Date()));
-  let currentInstanceStr = $state('');
-  let currentSolutionStr = '';
-  let currentTransport: Transport | null = null;
-  const storage = typeof localStorage !== 'undefined' ? createStorage(localStorage) : null;
-  const slot = $derived(dailySlot(puzzleType, date));
-  // Guards against a [type]→[type] client nav reusing this component (see play/[type]).
-  let loadedType = '';
-  // Whether this daily's solve has been counted, so resuming a finished daily never re-records it.
-  let recorded = false;
+  const session = playSession(store, () => entry ? { type: puzzleType, hash: page.url.hash } : null);
+  const date = $derived(session.date);
+  const { share } = session;
 
-  const conflicts = $derived(store.game && store.tick >= 0 ? store.game.conflicts() : new Set<number>());
-  const solved = $derived(store.game && store.tick >= 0 ? store.game.isSolved() : false);
+  const conflicts = $derived.by(() => {
+    void store.tick;
+    return store.game?.conflicts() ?? new Set<number>();
+  });
+  const solved = $derived(session.solved);
   const maxDigit = $derived(store.game?.maxDigit ?? 9);
-
-  // Count a solve exactly once: live transition only, never on resuming an already-finished daily.
-  $effect(() => {
-    if (solved && store.game && storage && !recorded && loadedType === puzzleType) {
-      recorded = true;
-      storage.recordSolve(puzzleType, 'daily', store.elapsedMs);
-      persist(); // durably mark recorded so an un-solve + reload can't re-count this daily
-    }
-  });
-
-  async function loadDaily(type: string) {
-    const entryNow = PLAY_UI[type as PuzzleType];
-    if (!entryNow) return;
-    loading = true;
-    recorded = false;
-    currentTransport?.dispose?.();
-    date = resolveDate(type);
-    const res = await generateInstance(type as PuzzleType, 'medium', dailySeed(type, date), {
-      timeoutMs: 6000,
-      onTransport: (t) => { currentTransport = t; }
-    });
-    currentInstanceStr = res.instance;
-    currentSolutionStr = res.solution;
-    loadedType = type;
-    const game = entryNow.makeGame(res.instance, res.solution);
-    store.load(game);
-    loading = false;
-    persist();
-  }
-
-  /** Persist today's daily so a reload restores the finished board (no re-acing for a faster time). */
-  function persist(): void {
-    if (!storage || !entry || !store.game || loading || loadedType !== puzzleType) return;
-    const saved: SavedGame = {
-      type: puzzleType,
-      difficulty: 'daily',
-      instance: currentInstanceStr,
-      solution: currentSolutionStr,
-      cells: [...store.game.cells],
-      notes: store.game.notes.map((s, i) => [i, [...s]] as [number, number[]]).filter(([, d]) => d.length),
-      // Untracked so the 250ms timer writes don't make persist a 4Hz write storm (see play/[type]).
-      elapsedMs: untrack(() => store.elapsedMs),
-      hintsUsed: untrack(() => store.hintsUsed),
-      solved: store.game.isSolved(),
-      recorded
-    };
-    storage.saveGame(slot, saved);
-  }
-
-  function resume(saved: SavedGame): boolean {
-    if (!entry) return false;
-    try {
-      const game = entry.makeGame(saved.instance, saved.solution);
-      game.restore(saved.cells, saved.notes);
-      currentInstanceStr = saved.instance;
-      currentSolutionStr = saved.solution;
-      loadedType = puzzleType;
-      recorded = saved.recorded;
-      store.load(game, saved.elapsedMs, saved.hintsUsed);
-      if (saved.solved) store.stopTimer();
-      loading = false;
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  onMount(() => {
-    date = resolveDate(puzzleType);
-    storage?.pruneDailies([todayISO(new Date()), date]);
-    const saved = storage?.loadGame<SavedGame>(slot);
-    if (!(saved && saved.type === puzzleType && saved.instance && resume(saved))) loadDaily(puzzleType);
-  });
-  onDestroy(() => { persist(); store.stopTimer(); currentTransport?.dispose?.(); });
-
-  // Persist after every move (store.tick) and after a hint (hint() bumps hintsUsed, not tick),
-  // so a reload right after a hint keeps the count.
-  $effect(() => { void store.tick; void store.hintsUsed; if (!loading) persist(); });
-
-  async function share() {
-    if (!entry) return;
-    const text = shareText({ type: puzzleType, date, timeMs: store.elapsedMs, hints: store.hintsUsed }, locale());
-    const url = location.origin + '/daily/' + puzzleType + encodeShare({ type: puzzleType, date });
-    try { await navigator.clipboard.writeText(`${text}\n${url}`); } catch { /* clipboard unavailable */ }
-  }
 
   const allowZero = $derived(puzzleType === 'yakuso');
 
   function onkey(e: KeyboardEvent) {
+    if (session.loading || session.error || !entry) return;
     const d = Number(e.key);
     if (d >= 1 && d <= maxDigit) store.enter(d);
     else if (e.key === '0' && allowZero) store.enter(0);
@@ -162,8 +57,11 @@
       <p>{t(`rules.${puzzleType}`)}</p>
     </details>
 
-    {#if loading}
+    {#if session.loading}
       <p>{t('play.generating')}</p>
+    {:else if session.error}
+      <p role="alert">{t('play.genFailed')}</p>
+      <button class="btn" onclick={() => session.newGame(session.difficulty)}>{t('play.retry')}</button>
     {:else if store.game}
       {#if solved}
         <SolvedBanner timeMs={store.elapsedMs} hints={store.hintsUsed} onshare={share} />

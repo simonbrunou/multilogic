@@ -1,0 +1,133 @@
+import { readFileSync } from 'node:fs';
+import { expect, test, type Page } from '@playwright/test';
+import type { SavedGame } from '../../src/lib/storage';
+
+const date = '2026-12-20';
+const saves = JSON.parse(readFileSync('tests/compat/saves.json', 'utf8'));
+const original: SavedGame = saves['daily:sudoku:' + date].data;
+
+async function nearlyFinished(page: Page, slot: string, difficulty: string) {
+  const cells = Array.from(original.solution, Number);
+  cells[0] = 0;
+  const data = { ...original, cells, notes: [], difficulty };
+  await page.goto('/');
+  await page.evaluate(({ slot, data }) => {
+    localStorage.setItem('ml:game:' + slot, JSON.stringify({ version: 3, data }));
+  }, { slot, data });
+}
+
+async function board(page: Page, slot: string): Promise<SavedGame> {
+  return page.evaluate(k => JSON.parse(localStorage.getItem('ml:game:' + k)!).data, slot);
+}
+
+async function wins(page: Page, difficulty: string): Promise<number> {
+  return page.evaluate(d => JSON.parse(localStorage.getItem('ml:stats') ?? '{}')['sudoku:' + d]?.solved ?? 0, difficulty);
+}
+
+test.use({ serviceWorkers: 'block' });
+
+for (const [slot, url, difficulty] of [
+  ['daily:sudoku:' + date, '/daily/sudoku#sudoku:' + date, 'daily'],
+  ['play:sudoku', '/play/sudoku', 'hard']
+]) {
+  test('a second tab cannot overwrite or count the same win in ' + slot, async ({ page, context }) => {
+    await nearlyFinished(page, slot, difficulty);
+    const other = await context.newPage();
+    for (const tab of [page, other]) {
+      await tab.goto(url);
+      await tab.locator('[data-cell="0"]').click();
+    }
+    await page.keyboard.press(original.solution[0]);
+    await expect(page.locator('.solved')).toBeVisible();
+    await expect.poll(() => wins(page, difficulty)).toBe(1);
+    const won = await board(page, slot);
+    expect(won).toMatchObject({ solved: true, recorded: true, hintsUsed: original.hintsUsed });
+
+    await other.keyboard.press('1');
+    await expect(other.locator('[data-cell="0"]')).toContainText('1');
+    await other.evaluate(() => navigator.locks.request('ml:save', () => {}));
+    expect(await board(page, slot)).toEqual(won);
+    await other.keyboard.press(original.solution[0]);
+    await expect(other.locator('.solved')).toBeVisible();
+    await other.goto('/');
+    await page.reload();
+    await expect(page.locator('.solved')).toBeVisible();
+    expect(await wins(page, difficulty)).toBe(1);
+    expect(await board(page, slot)).toEqual(won);
+  });
+}
+
+test('undo, reload and a second finish preserve the original count', async ({ page }) => {
+  const slot = 'play:sudoku';
+  await nearlyFinished(page, slot, 'expert');
+  await page.goto('/play/sudoku');
+  await page.locator('[data-cell="0"]').click();
+  await page.keyboard.press(original.solution[0]);
+  await expect.poll(() => wins(page, 'expert')).toBe(1);
+  await page.getByRole('button', { name: /undo/i }).click();
+  await expect.poll(async () => (await board(page, slot)).solved).toBe(false);
+  await page.reload();
+  await page.locator('[data-cell="0"]').click();
+  await page.keyboard.press(original.solution[0]);
+  await expect(page.locator('.solved')).toBeVisible();
+  await expect.poll(async () => (await board(page, slot)).solved).toBe(true);
+  expect(await wins(page, 'expert')).toBe(1);
+  expect((await board(page, slot)).recorded).toBe(true);
+});
+
+test('two simultaneous finishes share one recorded win', async ({ context, page }) => {
+  await nearlyFinished(page, 'play:sudoku', 'hard');
+  const pages = [page, await context.newPage()];
+  await Promise.all(pages.map(async p => {
+    await p.goto('/play/sudoku');
+    await p.locator('[data-cell="0"]').click();
+  }));
+  await Promise.all(pages.map(p => p.keyboard.press(original.solution[0])));
+  for (const p of pages) await expect(p.locator('.solved')).toBeVisible();
+  expect(await wins(page, 'hard')).toBe(1);
+  expect(await board(page, 'play:sudoku')).toMatchObject({ solved: true, recorded: true });
+});
+
+test('a replaced free play board survives edits and navigation in the old tab', async ({ context, page }) => {
+  const slot = 'play:sudoku';
+  await nearlyFinished(page, slot, 'expert');
+  const other = await context.newPage();
+  for (const tab of [page, other]) await tab.goto('/play/sudoku');
+  await other.locator('[data-cell="0"]').click();
+  await page.locator('.diffs button').first().click();
+  await page.getByRole('alertdialog').locator('.btn-primary').click();
+  await expect.poll(async () => (await board(page, slot)).difficulty).toBe('easy');
+  const fresh = await board(page, slot);
+  await other.keyboard.press(original.solution[0]);
+  await expect(other.locator('.solved')).toBeVisible();
+  await other.locator('header a').click();
+  await expect(other).toHaveURL('/');
+  expect(await board(page, slot)).toEqual(fresh);
+  expect(await wins(page, 'expert')).toBe(0);
+});
+
+test('a blocked worker constructor uses the bundled board', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'Worker', { value: class { constructor() { throw new Error('blocked'); } } });
+  });
+  const result = await page.request.get('/puzzles.bundle.json');
+  const bundle = await result.json();
+  await page.goto('/daily/sudoku#sudoku:' + date);
+  await expect(page.getByRole('grid')).toBeVisible();
+  const saved = await board(page, 'daily:sudoku:' + date);
+  expect(saved.instance).not.toEqual(original.instance);
+  expect(bundle.puzzles).toContainEqual(expect.objectContaining({ type: 'sudoku', instance: saved.instance }));
+});
+
+test('the game remains usable if local storage is denied', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', {
+      get() { throw new DOMException('disabled', 'SecurityError'); }
+    });
+  });
+  await page.goto('/daily/sudoku#sudoku:' + date);
+  const cell = page.locator('[data-cell="0"]');
+  await cell.click();
+  await page.keyboard.press(original.solution[0]);
+  await expect(cell).toContainText(original.solution[0]);
+});

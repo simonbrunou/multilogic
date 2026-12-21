@@ -1,118 +1,28 @@
 <script lang="ts">
-  import { onMount, onDestroy, untrack } from 'svelte';
+  import { playSession } from '#lib/play/session.svelte.js';
   import { page } from '$app/state';
   import { GameStore } from '#lib/game.svelte.js';
-  import { generateInstance } from '#lib/load-instance.js';
-  import { createStorage } from '#lib/storage.js';
   import NumberPad from '#lib/components/NumberPad.svelte';
   import Toolbar from '#lib/components/Toolbar.svelte';
   import TimerView from '#lib/components/TimerView.svelte';
   import SolvedBanner from '#lib/components/SolvedBanner.svelte';
   import type { Difficulty, PuzzleType } from '../../../engine/core/types';
-  import type { Transport } from '#lib/puzzle-service.js';
   import { PLAY_UI } from '#lib/play/registry.js';
-  import type { SavedGame } from '#lib/storage.js';
   import { difficultyLabel, t, puzzleTypeLabel } from '#lib/i18n/index.js';
 
   const puzzleType = $derived(page.params.type as PuzzleType);
-  const entry = $derived(PLAY_UI[puzzleType]);
-  const slot = $derived(`play:${puzzleType}`);
-
+  const entry = $derived(Object.hasOwn(PLAY_UI, puzzleType) ? PLAY_UI[puzzleType] : undefined);
   const store = new GameStore();
-  let loading = $state(true);
-  let difficulty = $state<Difficulty>('easy');
-  const storage = typeof localStorage !== 'undefined' ? createStorage(localStorage) : null;
-  let currentTransport: Transport | null = null;
-  let currentInstanceStr = $state('');
-  let currentSolutionStr = '';
-  // The puzzle type the in-memory board belongs to; guards persist() against a [type]→[type]
-  // client navigation reusing this component (board still the old type, slot already the new one).
-  let loadedType = '';
-  // Whether this board's solve has been counted, so resuming a finished board never re-records it.
-  let recorded = false;
+  const session = playSession(store, () => entry ? { type: puzzleType } : null);
+  const difficulty = $derived(session.difficulty);
+  const { newGame } = session;
 
-  async function newGame(diff: Difficulty) {
-    if (!entry) return;
-    loading = true;
-    difficulty = diff;
-    recorded = false;
-    currentTransport?.dispose?.();
-    const seed = `${puzzleType}-${Date.now()}-${Math.random()}`;
-    const res = await generateInstance(puzzleType, diff, seed, {
-      timeoutMs: 4000,
-      onTransport: (t) => { currentTransport = t; }
-    });
-    currentInstanceStr = res.instance;
-    currentSolutionStr = res.solution;
-    loadedType = puzzleType;
-    const game = entry.makeGame(res.instance, res.solution);
-    store.load(game);
-    loading = false;
-    persist();
-  }
-
-  /** Write the live board so a reload resumes the same puzzle + progress (not a fresh one). */
-  function persist(): void {
-    if (!storage || !entry || !store.game || loading || loadedType !== puzzleType) return;
-    const saved: SavedGame = {
-      type: puzzleType,
-      difficulty,
-      instance: currentInstanceStr,
-      solution: currentSolutionStr,
-      cells: [...store.game.cells],
-      notes: store.game.notes.map((s, i) => [i, [...s]] as [number, number[]]).filter(([, d]) => d.length),
-      // Read untracked so the timer's 250ms elapsedMs writes don't make this a dependency of the
-      // persist $effect (which would turn every move-persist into a 4Hz write storm).
-      elapsedMs: untrack(() => store.elapsedMs),
-      hintsUsed: untrack(() => store.hintsUsed),
-      solved: store.game.isSolved(),
-      recorded
-    };
-    storage.saveGame(slot, saved);
-  }
-
-  function resume(saved: SavedGame): boolean {
-    if (!entry) return false;
-    try {
-      const game = entry.makeGame(saved.instance, saved.solution);
-      game.restore(saved.cells, saved.notes);
-      difficulty = saved.difficulty as Difficulty;
-      currentInstanceStr = saved.instance;
-      currentSolutionStr = saved.solution;
-      loadedType = puzzleType;
-      recorded = saved.recorded; // counted once, durably — survives an un-solve + reload
-      store.load(game, saved.elapsedMs, saved.hintsUsed);
-      if (saved.solved) store.stopTimer();
-      loading = false;
-      return true;
-    } catch {
-      return false; // corrupt/mismatched save — fall back to a fresh game
-    }
-  }
-
-  onMount(() => {
-    const saved = storage?.loadGame<SavedGame>(`play:${puzzleType}`);
-    if (!(saved && saved.type === puzzleType && saved.instance && resume(saved))) newGame('easy');
+  const conflicts = $derived.by(() => {
+    void store.tick;
+    return store.game?.conflicts() ?? new Set<number>();
   });
-  onDestroy(() => { persist(); store.stopTimer(); currentTransport?.dispose?.(); });
-
-  // Persist after every move (store.tick bumps on each input/erase/undo/redo) and after a hint
-  // (hint() bumps hintsUsed but not tick), so a reload right after a hint keeps the count.
-  $effect(() => { void store.tick; void store.hintsUsed; if (!loading) persist(); });
-
-  const conflicts = $derived(store.game && store.tick >= 0 ? store.game.conflicts() : new Set<number>());
-  const solved = $derived(store.game && store.tick >= 0 ? store.game.isSolved() : false);
+  const solved = $derived(session.solved);
   const maxDigit = $derived(store.game?.maxDigit ?? 9);
-
-  // Count a solve exactly once: only on the live transition to solved, never when a finished
-  // board is resumed from storage (recorded is preset true in that case).
-  $effect(() => {
-    if (solved && store.game && storage && !recorded && loadedType === puzzleType) {
-      recorded = true;
-      storage.recordSolve(puzzleType, difficulty, store.elapsedMs);
-      persist(); // durably mark recorded so an un-solve + reload can't re-count this board
-    }
-  });
 
   const allowZero = $derived(puzzleType === 'yakuso');
 
@@ -172,6 +82,7 @@
   function onkey(e: KeyboardEvent) {
     // While the modal confirm is up, leave the board behind it untouched.
     if (confirmDiff) return;
+    if (session.loading || session.error || !entry) return;
     const d = Number(e.key);
     if (d >= 1 && d <= maxDigit) store.enter(d);
     else if (e.key === '0' && allowZero) store.enter(0);
@@ -201,8 +112,11 @@
       <p>{t(`rules.${puzzleType}`)}</p>
     </details>
 
-    {#if loading}
+    {#if session.loading}
       <p>{t('play.generating')}</p>
+    {:else if session.error}
+      <p role="alert">{t('play.genFailed')}</p>
+      <button class="btn" onclick={() => session.newGame(session.difficulty)}>{t('play.retry')}</button>
     {:else if store.game}
       {#if solved}
         <SolvedBanner

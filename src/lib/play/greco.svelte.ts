@@ -1,3 +1,4 @@
+import { Clock } from './clock.svelte';
 import { call } from '#game';
 import { toValidation, validateGrid, type ValidationResult, type WireValidation } from '../../engine/puzzles/grecolatin/rules';
 import type { GrecoLatinInstance } from '../../engine/puzzles/grecolatin/types';
@@ -16,15 +17,10 @@ interface View {
   hint: number | null;
 }
 
-export class GrecoStore {
+export class GrecoStore extends Clock {
   private board = $state.raw<GrecoLatinInstance>({ n: 5, digitClues: [], letterClues: [] });
   private view = $state.raw<View | null>(null);
   selected = $state<number | null>(null);
-  elapsedMs = $state(0);
-  hintsUsed = $state(0);
-  private timer: ReturnType<typeof setInterval> | null = null;
-  private startedAt = 0;
-
   get n(): number { return this.board.n; }
   get digitClues(): (number | null)[] { return this.board.digitClues; }
   get letterClues(): (number | null)[] { return this.board.letterClues; }
@@ -42,22 +38,27 @@ export class GrecoStore {
 
   private apply(action: Action): void {
     const prior = action.kind === 'start' ? null : this.view?.history;
-    this.view = call<View>('grecoPlay', [this.board, prior, action]);
+    const view = call<View>('grecoPlay', [this.board, prior, action]);
+    this.view = view;
+    if (action.kind === 'start' || action.kind === 'restore') return;
+    if (view.hint !== null) {
+      this.selected = view.hint;
+      this.hintsUsed += 1;
+    }
+    if (view.result.complete && view.result.valid) this.stopTimer();
+    this.onEdit?.();
   }
 
   load(n: number, digitClues: (number | null)[], letterClues: (number | null)[]): void {
     this.board = { n, digitClues: [...digitClues], letterClues: [...letterClues] };
     this.apply({ kind: 'start' });
     this.selected = null;
-    this.elapsedMs = 0;
-    this.hintsUsed = 0;
     this.startTimer();
   }
 
   restoreState(digits: number[], letters: number[], elapsedMs: number): void {
     this.apply({ kind: 'restore', digits, letters });
-    this.elapsedMs = elapsedMs;
-    this.startTimer();
+    this.startTimer(elapsedMs, this.hintsUsed);
   }
 
   isDigitGiven(i: number): boolean { return this.digitClues[i] != null; }
@@ -79,22 +80,5 @@ export class GrecoStore {
 
   undo(): void { this.apply({ kind: 'undo' }); }
 
-  hint(): void {
-    this.apply({ kind: 'hint' });
-    const index = this.view?.hint;
-    if (index != null) {
-      this.selected = index;
-      this.hintsUsed += 1;
-    }
-  }
-
-  private startTimer(): void {
-    this.stopTimer();
-    this.startedAt = Date.now() - this.elapsedMs;
-    this.timer = setInterval(() => { this.elapsedMs = Date.now() - this.startedAt; }, 250);
-  }
-
-  stopTimer(): void {
-    if (this.timer) { clearInterval(this.timer); this.timer = null; }
-  }
+  hint(): void { this.apply({ kind: 'hint' }); }
 }

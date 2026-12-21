@@ -7,6 +7,7 @@ pub mod kakuro;
 mod model;
 pub mod play;
 mod rng;
+pub mod save;
 mod search;
 pub mod sudoku;
 pub mod techniques;
@@ -47,6 +48,10 @@ pub fn generate(puzzle: Puzzle, difficulty: Band, seed: &str) -> Result<Board, S
 #[derive(Deserialize)]
 #[serde(tag = "op", content = "args", rename_all = "camelCase")]
 enum Request {
+    Resume(serde_json::Value, Puzzle, bool),
+    Checkpoint(Box<save::Checkpoint>),
+    Stale(String, Vec<String>, serde_json::Value),
+    Stats(serde_json::Value, Option<u64>),
     Daily(app::Link),
     DecodeShare(String),
     Elapsed(u64),
@@ -115,6 +120,16 @@ fn encode(value: impl Serialize) -> Result<String, String> {
 pub fn dispatch(json: &[u8]) -> Result<String, String> {
     let request = serde_json::from_slice(json).map_err(|e| e.to_string())?;
     match request {
+        Request::Resume(data, puzzle, daily) => encode(save::Save::resume(data, puzzle, daily)),
+        Request::Checkpoint(checkpoint) => encode(checkpoint.decide()),
+        Request::Stale(slot, keep, data) => encode(save::stale(&slot, &keep, &data)),
+        Request::Stats(data, ms) => {
+            let mut stats = serde_json::from_value::<save::Stats>(data).unwrap_or_default();
+            if let Some(ms) = ms {
+                stats.record(ms);
+            }
+            encode(stats)
+        }
         Request::Daily(link) => encode(link.daily()),
         Request::DecodeShare(hash) => encode(app::Link::decode(&hash)),
         Request::Elapsed(ms) => encode(app::elapsed(ms)),
