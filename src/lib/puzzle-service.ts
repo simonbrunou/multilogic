@@ -1,7 +1,7 @@
 import { call } from '#game';
 import { seedUnits } from '../engine/core/seed';
 import type { Difficulty, PuzzleType } from '../engine/core/types';
-import type { WorkerRequest, WorkerResponse } from '../worker/protocol';
+import type { CancelRequest, WorkerRequest, WorkerResponse } from '../worker/protocol';
 
 export interface Transport {
   post(req: WorkerRequest): void;
@@ -76,7 +76,8 @@ export function createPuzzleService(transport: Transport, opts: ServiceOpts = {}
 
       function cancel() {
         finish();
-        try { transport.post({ kind: 'cancel', id }); } catch { /* worker already gone */ }
+        const message: CancelRequest = { kind: 'cancel', id };
+        try { transport.post(message); } catch { /* worker already gone */ }
       }
 
       function abort() {

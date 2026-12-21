@@ -56,6 +56,46 @@ enum Seed {
     Units(Vec<u16>),
 }
 
+// The TypeScript adapters can request one candidate or the full difficulty
+// search. Greco-Latin always searches and accepts a custom square order.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum Build {
+    Rated { puzzle: Puzzle },
+    SudokuCandidate,
+    YakusoCandidate,
+    KakuroCandidate { width: usize, height: usize },
+    TectonicCandidate { width: usize, height: usize },
+    Grecolatin { order: usize },
+}
+
+impl Build {
+    fn run(self, mut rng: Rng, band: Band) -> Result<String, String> {
+        match self {
+            Self::Rated { puzzle } => match puzzle {
+                Puzzle::Sudoku => encode((sudoku::generate(&mut rng, band), rng)),
+                Puzzle::Kakuro => encode((kakuro::generate(&mut rng, band), rng)),
+                Puzzle::Grecolatin => encode((grecolatin::generate(&mut rng, band, 5), rng)),
+                Puzzle::Tectonic => encode((tectonic::generate(&mut rng, band), rng)),
+                Puzzle::Yakuso => encode((yakuso::generate(&mut rng, band), rng)),
+            },
+            Self::SudokuCandidate => {
+                encode((Ok::<_, String>(sudoku::candidate(&mut rng, band)), rng))
+            }
+            Self::YakusoCandidate => encode((yakuso::candidate(&mut rng, band), rng)),
+            Self::KakuroCandidate { width, height } => {
+                encode((kakuro::candidate(&mut rng, (width, height)), rng))
+            }
+            Self::TectonicCandidate { width, height } => {
+                encode((tectonic::candidate(&mut rng, band, (width, height)), rng))
+            }
+            Self::Grecolatin { order } => {
+                encode((grecolatin::generate(&mut rng, band, order), rng))
+            }
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "op", content = "args", rename_all = "camelCase")]
 enum Request {
@@ -73,7 +113,7 @@ enum Request {
     Seed(Vec<u16>),
     Draw(Rng),
     Shuffle(Rng, usize),
-    Build(Puzzle, Rng, Band, bool, Option<(usize, usize)>),
+    Build(Build, Rng, Band),
     Solve(Instance, usize),
     Hint(Instance, Vec<i16>),
     Rate(Instance),
@@ -160,44 +200,7 @@ pub fn dispatch(json: &[u8]) -> Result<String, String> {
         Request::Seed(units) => encode(Rng::from_units(&units)),
         Request::Draw(mut rng) => encode((rng.word(), rng)),
         Request::Shuffle(mut rng, n) => encode((rng.order(n), rng)),
-        Request::Build(puzzle, mut rng, band, single, size) => match puzzle {
-            Puzzle::Sudoku => {
-                let game = if single {
-                    Ok(sudoku::candidate(&mut rng, band))
-                } else {
-                    sudoku::generate(&mut rng, band)
-                };
-                encode((game, rng))
-            }
-            Puzzle::Kakuro => {
-                let game = if single {
-                    kakuro::candidate(&mut rng, size.unwrap_or((6, 6)))
-                } else {
-                    kakuro::generate(&mut rng, band)
-                };
-                encode((game, rng))
-            }
-            Puzzle::Grecolatin => encode((
-                grecolatin::generate(&mut rng, band, size.map_or(5, |s| s.0)),
-                rng,
-            )),
-            Puzzle::Tectonic => {
-                let game = if single {
-                    tectonic::candidate(&mut rng, band, size.unwrap_or((5, 5)))
-                } else {
-                    tectonic::generate(&mut rng, band)
-                };
-                encode((game, rng))
-            }
-            Puzzle::Yakuso => {
-                let build = if single {
-                    yakuso::candidate
-                } else {
-                    yakuso::generate
-                };
-                encode((build(&mut rng, band), rng))
-            }
-        },
+        Request::Build(request, rng, band) => request.run(rng, band),
         Request::Solve(p, limit) => encode(p.solve(limit)),
         Request::Hint(p, cells) => encode(p.hint(&cells)),
         Request::Rate(p) => encode(p.rate()),

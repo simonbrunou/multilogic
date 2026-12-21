@@ -1,13 +1,54 @@
-//! Version 3 saves distinguish untouched blanks, manual crosses and
-//! automatic crosses. Only automatic crosses become editable on erasure
-//! of the number completing a row.
+//! A zero can be a blank, a Kakuro wall or a Yakuso clue. Version 3
+//! saves also distinguish manual and automatic Yakuso crosses.
 use super::Cell;
 use crate::yakuso::Instance;
 
 pub const MARKED_ZERO: i16 = -1;
 pub const AUTO_ZERO: i16 = -2;
 
-pub fn digit(v: i16) -> i16 {
+#[derive(Clone, Copy)]
+pub enum Zero<'a> {
+    Blank,
+    Wall,
+    Cross(&'a Instance),
+}
+
+impl Zero<'_> {
+    pub fn input(self, value: i16) -> i16 {
+        match (self, value) {
+            (Self::Cross(_), 0) => MARKED_ZERO,
+            _ => value,
+        }
+    }
+
+    pub fn accepts_mark(self, value: i16) -> bool {
+        matches!(self, Self::Cross(_)) && value == MARKED_ZERO
+    }
+
+    pub fn minimum_saved(self) -> i16 {
+        match self {
+            Self::Cross(_) => AUTO_ZERO,
+            _ => 0,
+        }
+    }
+
+    pub fn reconcile(self, cells: &mut [Cell]) {
+        if let Self::Cross(p) = self {
+            reconcile(p, cells);
+        }
+    }
+
+    pub fn correct(self, fixed: bool, value: i16, expected: u8) -> bool {
+        match self {
+            Self::Wall if fixed => true,
+            Self::Cross(_) if !fixed && value == 0 => false,
+            Self::Cross(_) => digit(value) == i16::from(expected),
+            _ => value == i16::from(expected),
+        }
+    }
+}
+
+fn digit(v: i16) -> i16 {
     if v == MARKED_ZERO || v == AUTO_ZERO {
         0
     } else {
@@ -26,7 +67,7 @@ fn owner(cells: &[Cell], filled: &[usize]) -> Option<i16> {
     filled.iter().all(|&i| cells[i].0 == v).then_some(v)
 }
 
-pub fn reconcile(p: &Instance, cells: &mut [Cell]) {
+fn reconcile(p: &Instance, cells: &mut [Cell]) {
     for r in 0..p.rows {
         let filled = numbers(cells, p.cols, r);
         let complete = owner(cells, &filled) == Some(filled.len() as i16);

@@ -8,7 +8,7 @@ mod zeros;
 use crate::{Instance, Move};
 pub use history::History;
 use serde::{Deserialize, Serialize};
-use zeros::{AUTO_ZERO, MARKED_ZERO};
+use zeros::{AUTO_ZERO, Zero};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cell(pub i16, pub Vec<i16>);
@@ -54,28 +54,34 @@ struct Board<'a> {
     puzzle: &'a Instance,
     initial: Vec<Option<u8>>,
     max_digit: usize,
+    zero: Zero<'a>,
 }
 
 impl<'a> Board<'a> {
     fn new(puzzle: &'a Instance) -> Result<Self, String> {
-        let (initial, max_digit) = match puzzle {
-            Instance::Sudoku(p) => (fixed_numbers(&p.givens), 9),
+        let (initial, max_digit, zero) = match puzzle {
+            Instance::Sudoku(p) => (fixed_numbers(&p.givens), 9, Zero::Blank),
             Instance::Tectonic(p) => {
                 let max = crate::tectonic::groups(&p.regions)
                     .values()
                     .map(Vec::len)
                     .max()
                     .unwrap_or(0);
-                (fixed_numbers(&p.givens), max)
+                (fixed_numbers(&p.givens), max, Zero::Blank)
             }
-            Instance::Kakuro(p) => (p.black.iter().map(|&wall| wall.then_some(0)).collect(), 9),
-            Instance::Yakuso(p) => (p.clues.clone(), p.rows),
+            Instance::Kakuro(p) => (
+                p.black.iter().map(|&wall| wall.then_some(0)).collect(),
+                9,
+                Zero::Wall,
+            ),
+            Instance::Yakuso(p) => (p.clues.clone(), p.rows, Zero::Cross(p)),
             Instance::Grecolatin(_) => return Err("use the two-dimensional board".into()),
         };
         Ok(Self {
             puzzle,
             initial,
             max_digit,
+            zero,
         })
     }
 
@@ -85,18 +91,8 @@ impl<'a> Board<'a> {
             .iter()
             .map(|v| Cell(i16::from(v.unwrap_or(0)), vec![]))
             .collect();
-        self.reconcile(&mut cells);
+        self.zero.reconcile(&mut cells);
         cells
-    }
-
-    fn reconcile(&self, cells: &mut [Cell]) {
-        if let Instance::Yakuso(p) = self.puzzle {
-            zeros::reconcile(p, cells);
-        }
-    }
-
-    fn yakuso(&self) -> bool {
-        matches!(self.puzzle, Instance::Yakuso(_))
     }
 
     fn restore(
@@ -110,7 +106,7 @@ impl<'a> Board<'a> {
         let mut cells = Vec::with_capacity(values.len());
         for (i, v) in values.into_iter().enumerate() {
             if self.initial[i].is_some_and(|given| i16::from(given) != v)
-                || !(if self.yakuso() { AUTO_ZERO } else { 0 }..=self.max_digit as i16).contains(&v)
+                || !(self.zero.minimum_saved()..=self.max_digit as i16).contains(&v)
             {
                 return Err("invalid saved cell".into());
             }
@@ -126,7 +122,7 @@ impl<'a> Board<'a> {
                 }
             }
         }
-        self.reconcile(&mut cells);
+        self.zero.reconcile(&mut cells);
         Ok(cells)
     }
 
@@ -150,8 +146,7 @@ impl<'a> Board<'a> {
                 marks.push(value);
             }
         } else {
-            let manual = self.yakuso() && value == MARKED_ZERO;
-            if !manual
+            if !self.zero.accepts_mark(value)
                 && self
                     .puzzle
                     .invalid(Move {
@@ -163,7 +158,7 @@ impl<'a> Board<'a> {
                 return false;
             }
             next[i] = Cell(value, Vec::new());
-            self.reconcile(&mut next);
+            self.zero.reconcile(&mut next);
         }
         history.commit(next);
         true
@@ -175,16 +170,8 @@ impl<'a> Board<'a> {
             .zip(solution)
             .enumerate()
             .all(|(i, (cell, &expected))| {
-                if self.yakuso() {
-                    if self.initial[i].is_none() && cell.0 == 0 {
-                        return false;
-                    }
-                    zeros::digit(cell.0) == i16::from(expected)
-                } else if matches!(self.puzzle, Instance::Kakuro(_)) && self.initial[i].is_some() {
-                    true
-                } else {
-                    cell.0 == i16::from(expected)
-                }
+                self.zero
+                    .correct(self.initial[i].is_some(), cell.0, expected)
             })
     }
 }
@@ -213,12 +200,7 @@ pub fn apply(
             true
         }
         Action::Input { index, value } => {
-            let v = if board.yakuso() && value == 0 {
-                MARKED_ZERO
-            } else {
-                value
-            };
-            board.edit(&mut history, index, v, false)
+            board.edit(&mut history, index, board.zero.input(value), false)
         }
         Action::Erase { index } => board.edit(&mut history, index, 0, false),
         Action::Note { index, value } => board.edit(&mut history, index, value, true),

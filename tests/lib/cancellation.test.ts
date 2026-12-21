@@ -1,8 +1,8 @@
 import { expect, it, vi } from 'vitest';
 import { createPuzzleService, type Transport } from '../../src/lib/puzzle-service';
-import type { WorkerRequest, WorkerResponse } from '../../src/worker/protocol';
+import type { ProgressResponse, WorkerRequest, WorkerResponse } from '../../src/worker/protocol';
 
-it('cancels a request on abort and ignores a late worker result', async () => {
+it('cancels a request after progress and ignores a late worker result', async () => {
   const sent: WorkerRequest[] = [];
   let receive!: (r: WorkerResponse) => void;
   const transport: Transport = {
@@ -12,6 +12,8 @@ it('cancels a request on abort and ignores a late worker result', async () => {
   const cancel = new AbortController();
   const service = createPuzzleService(transport);
   const request = service.request('yakuso', 'hard', 'sample', cancel.signal);
+  const progress: ProgressResponse = { kind: 'progress', id: 1, percent: 50 };
+  receive(progress);
   cancel.abort();
   receive({ kind: 'result', id: 1, instance: 'late', solution: 'late', achievedDifficulty: 'hard' });
   await expect(request).rejects.toMatchObject({ name: 'AbortError' });

@@ -1,5 +1,5 @@
 import { call } from '#game';
-import type { GrecoLatinInstance } from './types';
+import type { GrecoLatinInstance, GrecoLatinSolution } from './types';
 
 export const VALID_ORDERS = [3, 4, 5, 7, 8, 9];
 
@@ -33,4 +33,4 @@ export function validateGrid(n: number, cells: number[]): ValidationResult {
 export function serializeInstance(inst: GrecoLatinInstance): string { return JSON.stringify(inst); }
 export function deserializeInstance(s: string): GrecoLatinInstance { return JSON.parse(s) as GrecoLatinInstance; }
 export function serializeSolution(): string { return ''; }      // construction: no solution payload
-export function deserializeSolution(): null { return null; }
+export function deserializeSolution(): GrecoLatinSolution { return null; }

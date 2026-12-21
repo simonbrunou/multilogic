@@ -10,15 +10,17 @@ export interface Generated<I, S = number[]> {
 
 type Outcome<T> = { Ok: T } | { Err: string };
 
+type Build =
+  | { kind: 'rated'; puzzle: PuzzleType }
+  | { kind: 'sudokuCandidate' | 'yakusoCandidate' }
+  | { kind: 'kakuroCandidate' | 'tectonicCandidate'; width: number; height: number }
+  | { kind: 'grecolatin'; order: number };
+
 /** A failed search can also consume draws. Advance before propagating its error. */
-function build<T>(type: PuzzleType, prng: PRNG, band: Difficulty, single: boolean, size?: [number, number]): T {
-  const result = advance<Outcome<T>>(prng, 'build', [type, prng.words, band, single, size]);
+export function build<I, S = number[]>(request: Build, prng: PRNG, band: Difficulty): Generated<I, S> {
+  const result = advance<Outcome<Generated<I, S>>>(prng, 'build', [request, prng.words, band]);
   if ('Err' in result) throw new Error(result.Err);
   return result.Ok;
-}
-
-export function candidate<I, S = number[]>(type: PuzzleType, prng: PRNG, band: Difficulty, size?: [number, number]): Generated<I, S> {
-  return build(type, prng, band, true, size);
 }
 
 interface State { cells: number[] }
@@ -29,7 +31,7 @@ export function puzzle<I, S>(type: PuzzleType) {
     type,
     async generate({ prng, difficulty, signal }: GenArgs): Promise<GenResult<I, S>> {
       if (signal.aborted) throw new Error('generation aborted');
-      const g = build<Generated<I, S>>(type, prng, difficulty, false);
+      const g = build<I, S>({ kind: 'rated', puzzle: type }, prng, difficulty);
       return { instance: g.instance, solution: g.solution, achievedDifficulty: g.difficulty, source: 'live' };
     },
     getHint(instance: I, { cells }: State): Hint | null {

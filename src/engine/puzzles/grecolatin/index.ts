@@ -1,7 +1,7 @@
 import { call } from '#game';
 import { puzzle } from '../../core/generate';
 import type { ConstructionPuzzle, RenderModel, ConstructionResult } from '../../core/types';
-import type { GrecoLatinInstance, GrecoLatinState, GrecoLatinMove } from './types';
+import type { GrecoLatinInstance, GrecoLatinSolution, GrecoLatinState, GrecoLatinMove } from './types';
 import { validateGrid, serializeInstance, deserializeInstance, serializeSolution, deserializeSolution } from './rules';
 
 function validate(inst: GrecoLatinInstance, state: GrecoLatinState): ConstructionResult {
@@ -15,7 +15,7 @@ function render(inst: GrecoLatinInstance, state: GrecoLatinState): RenderModel {
 }
 
 export const grecolatin = {
-  ...puzzle<GrecoLatinInstance, null>('grecolatin'),
+  ...puzzle<GrecoLatinInstance, GrecoLatinSolution>('grecolatin'),
   kind: 'construction',
   validate,
   render,

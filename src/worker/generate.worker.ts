@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 import { seedUnits } from '../engine/core/seed';
-import type { ResultResponse, WorkerRequest, WorkerResponse } from './protocol';
+import type { ErrorResponse, ResultResponse, WorkerRequest } from './protocol';
 
 // Install the listener synchronously. A top-level await for Wasm can lose
 // the first message posted immediately after the worker is constructed.
@@ -20,7 +20,9 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
     const msg: ResultResponse = { kind: 'result', id: req.id, ...board };
     self.postMessage(msg);
   } catch (err) {
-    if (!ctrl.signal.aborted) self.postMessage({ kind: 'error', id: req.id, message: err instanceof Error ? err.message : 'generation failed' } satisfies WorkerResponse);
+    if (ctrl.signal.aborted) return;
+    const message = err instanceof Error ? err.message : 'generation failed';
+    self.postMessage({ kind: 'error', id: req.id, message } satisfies ErrorResponse);
   } finally {
     controllers.delete(req.id);
   }
