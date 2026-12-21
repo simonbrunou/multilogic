@@ -1,13 +1,12 @@
 <script lang="ts">
   import type { PlayableGame } from '../play/playable';
   import { t } from '#lib/i18n/index.js';
+  import { cellView } from '../play/cell-view';
   import { gridKeyboard } from '../play/grid-nav';
   let { game, selected, tick = 0, conflicts = new Set<number>(), highlightErrors = true, onselect }:
     { game: PlayableGame; selected: number | null; tick?: number; conflicts?: Set<number>; highlightErrors?: boolean; onselect: (i: number) => void } = $props();
 
-  const cellView = $derived.by(() => { void tick; return [...game.cells]; });
-  const label = (i: number, v: number) =>
-    t('aria.cellAt', { row: Math.floor(i / 9) + 1, col: (i % 9) + 1, value: v !== 0 ? String(v) : t('aria.empty') });
+  const cells = $derived(cellView(game, 9, tick));
   const tabStop = $derived(selected ?? 0);
 </script>
 
@@ -15,23 +14,24 @@
   class="grid"
   role="grid"
   aria-label={t('aria.grid', { label: t('puzzle.sudoku') })}
-  use:gridKeyboard={{ cols: 9, total: 81, focusable: () => true, selected, onselect }}
+  {@attach gridKeyboard({ cols: 9, total: 81, focusable: () => true, selected, onselect })}
 >
-  {#each cellView as v, i (i)}
+  {#each cells as cell, i (i)}
     <button
-      class="cell"
-      class:given={game.isGiven(i)}
-      class:selected={selected === i}
-      class:conflict={highlightErrors && conflicts.has(i)}
-      class:boxedge-r={i % 3 === 2}
-      class:boxedge-b={Math.floor(i / 9) % 3 === 2}
+      class={['cell', {
+        given: game.isGiven(i),
+        selected: selected === i,
+        conflict: highlightErrors && conflicts.has(i),
+        'boxedge-r': i % 3 === 2,
+        'boxedge-b': Math.floor(i / 9) % 3 === 2
+      }]}
       aria-current={selected === i ? 'true' : undefined}
-      aria-label={label(i, v)}
+      aria-label={cell.label}
       data-cell={i}
       tabindex={i === tabStop ? 0 : -1}
       onclick={() => onselect(i)}
     >
-      {#if v !== 0}{v}{:else if game.notes[i].size}<span class="notes">{[...game.notes[i]].sort().join('')}</span>{/if}
+      {#if cell.value !== 0}{cell.value}{:else if cell.notes}<span class="notes">{cell.notes}</span>{/if}
     </button>
   {/each}
 </div>
@@ -44,5 +44,4 @@
   .cell.conflict { background: var(--danger-bg); color: var(--danger); box-shadow: inset 0 0 0 2px var(--danger); text-decoration: underline wavy var(--danger); text-underline-offset: 2px; }
   .cell.boxedge-r { border-right: 2px solid var(--grid-line); margin-right: -1px; }
   .cell.boxedge-b { border-bottom: 2px solid var(--grid-line); margin-bottom: -1px; }
-  .notes { font-size: 10px; color: var(--text-muted); letter-spacing: 1px; }
 </style>

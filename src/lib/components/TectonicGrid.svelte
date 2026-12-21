@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { TectonicGame } from '../play/tectonic-game';
   import { t } from '#lib/i18n/index.js';
+  import { cellView } from '../play/cell-view';
   import { gridKeyboard } from '../play/grid-nav';
 
   let {
@@ -19,15 +20,8 @@
     onselect: (i: number) => void;
   } = $props();
 
-  const cellView = $derived.by(() => { void tick; return [...game.cells]; });
+  const cells = $derived(cellView(game, game.instance.width, tick));
   const tabStop = $derived(selected ?? 0);
-  const label = (i: number, v: number) =>
-    t('aria.cellAt', {
-      row: Math.floor(i / game.instance.width) + 1,
-      col: (i % game.instance.width) + 1,
-      value: v !== 0 ? String(v) : t('aria.empty')
-    });
-
   function hasThickTop(i: number): boolean {
     const row = Math.floor(i / game.instance.width);
     if (row === 0) return true;
@@ -54,26 +48,27 @@
   class="grid"
   role="grid"
   aria-label={t('aria.grid', { label: t('puzzle.tectonic') })}
-  style="grid-template-columns: repeat({game.instance.width}, 1fr);"
-  use:gridKeyboard={{ cols: game.instance.width, total: cellView.length, focusable: () => true, selected, onselect }}
+  style="grid-template-columns: repeat({game.instance.width}, minmax(0, 1fr));"
+  {@attach gridKeyboard({ cols: game.instance.width, total: cells.length, focusable: () => true, selected, onselect })}
 >
-  {#each cellView as v, i (i)}
+  {#each cells as cell, i (i)}
     <button
-      class="cell"
-      class:given={game.isGiven(i)}
-      class:selected={selected === i}
-      class:conflict={highlightErrors && conflicts.has(i)}
-      class:thick-top={hasThickTop(i)}
-      class:thick-bottom={hasThickBottom(i)}
-      class:thick-left={hasThickLeft(i)}
-      class:thick-right={hasThickRight(i)}
+      class={['cell', {
+        given: game.isGiven(i),
+        selected: selected === i,
+        conflict: highlightErrors && conflicts.has(i),
+        'thick-top': hasThickTop(i),
+        'thick-bottom': hasThickBottom(i),
+        'thick-left': hasThickLeft(i),
+        'thick-right': hasThickRight(i)
+      }]}
       aria-current={selected === i ? 'true' : undefined}
-      aria-label={label(i, v)}
+      aria-label={cell.label}
       data-cell={i}
       tabindex={i === tabStop ? 0 : -1}
       onclick={() => onselect(i)}
     >
-      {#if v !== 0}{v}{:else if game.notes[i].size}<span class="notes">{[...game.notes[i]].sort().join('')}</span>{/if}
+      {#if cell.value !== 0}{cell.value}{:else if cell.notes}<span class="notes">{cell.notes}</span>{/if}
     </button>
   {/each}
 </div>
@@ -86,6 +81,8 @@
     gap: 0;
   }
   .cell {
+    min-width: 0;
+    padding: 0;
     background: var(--surface);
     color: var(--text);
     border: 1px solid var(--border);
@@ -104,5 +101,4 @@
   .cell.thick-bottom { border-bottom: 2px solid var(--grid-line); }
   .cell.thick-left { border-left: 2px solid var(--grid-line); }
   .cell.thick-right { border-right: 2px solid var(--grid-line); }
-  .notes { font-size: 10px; color: var(--text-muted); letter-spacing: 1px; }
 </style>

@@ -1,0 +1,68 @@
+import { expect, test } from '@playwright/test';
+
+test.use({ serviceWorkers: 'block' });
+
+for (const type of ['sudoku', 'tectonic', 'kakuro', 'yakuso', 'grecolatin']) {
+  test(type + ' has one tab stop and moves focus with the arrow keys', async ({ page }) => {
+    await page.goto('/daily/' + type + '#' + type + ':2026-12-20');
+    const grid = page.getByRole('grid');
+    const stop = grid.locator('button[tabindex="0"]');
+    await expect(stop).toHaveCount(1);
+    const buttons = grid.locator(type === 'grecolatin' ? 'button:not(.given)' : 'button');
+    const first = buttons.nth(0);
+    const second = buttons.nth(1);
+    await first.focus();
+    await first.press('Enter');
+    await expect(first).toHaveAttribute('aria-current', 'true');
+    await first.press('ArrowRight');
+    await expect(second).toBeFocused();
+    await expect(second).toHaveAttribute('aria-current', 'true');
+    await expect(second).toHaveAccessibleName(/.+/);
+    await expect(stop).toHaveCount(1);
+    await second.press('ArrowLeft');
+    await expect(first).toBeFocused();
+    await first.press('ArrowDown');
+    const lower = await stop.getAttribute('data-cell');
+    expect(lower).not.toBe(await first.getAttribute('data-cell'));
+    await page.keyboard.press('ArrowUp');
+    await expect(first).toBeFocused();
+  });
+
+  if (type !== 'grecolatin') {
+    test(type + ' displays pencil marks as the player adds and removes them', async ({ page }) => {
+      await page.goto('/daily/' + type + '#' + type + ':2026-12-20');
+      const cell = page.getByRole('grid').locator('button:not(.given)').first();
+      await cell.click();
+      await page.getByRole('button', { name: 'Notes', exact: true }).click();
+      await page.keyboard.press('2');
+      await expect(cell.locator('.notes')).toHaveText('2');
+      await page.keyboard.press('1');
+      await expect(cell.locator('.notes')).toHaveText('12');
+      await expect(cell).toHaveAccessibleName(/Notes 1, 2/);
+      await page.keyboard.press('2');
+      await expect(cell.locator('.notes')).toHaveText('1');
+      await page.keyboard.press('1');
+      await expect(cell.locator('.notes')).toHaveCount(0);
+      await expect(cell).toHaveAccessibleName(/empty/);
+    });
+  }
+}
+
+test('a full set of French pencil marks fits a narrow Sudoku cell', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.addInitScript(() => localStorage.setItem('ml:lang', 'fr'));
+  await page.goto('/daily/sudoku#sudoku:2026-12-20');
+  const cell = page.locator('[data-cell="0"]');
+  await cell.click();
+  await expect(cell).toHaveAccessibleName('ligne 1, colonne 1, vide');
+  const size = await cell.boundingBox();
+  await page.getByRole('button', { name: 'Notes', exact: true }).click();
+  await page.keyboard.type('987654321');
+  await expect(cell).toHaveAccessibleName('ligne 1, colonne 1, Notes 1, 2, 3, 4, 5, 6, 7, 8, 9');
+  await expect(cell.locator('.notes')).toHaveText('123456789');
+  expect(await cell.boundingBox()).toEqual(size);
+  const fits = await cell.locator('.notes').evaluate(el =>
+    el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth
+  );
+  expect(fits).toBe(true);
+});

@@ -2,6 +2,7 @@
   import type { KakuroGame } from '../play/kakuro-game';
   import type { KakuroClue } from '../../engine/puzzles/kakuro/types';
   import { t } from '#lib/i18n/index.js';
+  import { cellView } from '../play/cell-view';
   import { gridKeyboard } from '../play/grid-nav';
 
   let {
@@ -20,24 +21,18 @@
     onselect: (i: number) => void;
   } = $props();
 
-  const cellView = $derived.by(() => { void tick; return [...game.cells]; });
+  const cells = $derived(cellView(game, game.instance.width, tick));
 
   function getClue(i: number): KakuroClue | null {
     return game.instance.clues[i] as KakuroClue | null;
   }
-  const label = (i: number, v: number) =>
-    t('aria.cellAt', {
-      row: Math.floor(i / game.instance.width) + 1,
-      col: (i % game.instance.width) + 1,
-      value: v !== 0 ? String(v) : t('aria.empty')
-    });
   const clueLabel = (clue: KakuroClue | null) =>
     t('aria.clue', {
       right: clue?.right !== undefined ? String(clue.right) : '',
       down: clue?.down !== undefined ? String(clue.down) : ''
     });
   const isWhite = (i: number) => !game.instance.black[i];
-  const firstWhite = $derived(cellView.findIndex((_v, i) => isWhite(i)));
+  const firstWhite = $derived(cells.findIndex((_v, i) => isWhite(i)));
   const tabStop = $derived(selected ?? firstWhite);
 </script>
 
@@ -45,12 +40,12 @@
   class="grid"
   role="grid"
   aria-label={t('aria.grid', { label: t('puzzle.kakuro') })}
-  style="grid-template-columns: repeat({game.instance.width}, 1fr);"
-  use:gridKeyboard={{ cols: game.instance.width, total: cellView.length, focusable: isWhite, selected, onselect }}
+  style="grid-template-columns: repeat({game.instance.width}, minmax(0, 1fr));"
+  {@attach gridKeyboard({ cols: game.instance.width, total: cells.length, focusable: isWhite, selected, onselect })}
 >
-  {#each cellView as _v, i (i)}
+  {#each cells as cell, i (i)}
     {#if game.instance.black[i]}
-      {@const clue = getClue(i)}
+      {const clue = $derived(getClue(i))}
       <div class="cell black" role="gridcell" aria-label={clueLabel(clue)}>
         {#if clue && (clue.down !== undefined || clue.right !== undefined)}
           <svg class="clue-svg" viewBox="0 0 100 100" preserveAspectRatio="none">
@@ -65,18 +60,15 @@
         {/if}
       </div>
     {:else}
-      {@const v = cellView[i]}
       <button
-        class="cell white"
-        class:selected={selected === i}
-        class:conflict={highlightErrors && conflicts.has(i)}
+        class={['cell white', { selected: selected === i, conflict: highlightErrors && conflicts.has(i) }]}
         aria-current={selected === i ? 'true' : undefined}
-        aria-label={label(i, v)}
+        aria-label={cell.label}
         data-cell={i}
         tabindex={i === tabStop ? 0 : -1}
         onclick={() => onselect(i)}
       >
-        {#if v !== 0}{v}{:else if game.notes[i].size}<span class="notes">{[...game.notes[i]].sort().join('')}</span>{/if}
+        {#if cell.value !== 0}{cell.value}{:else if cell.notes}<span class="notes">{cell.notes}</span>{/if}
       </button>
     {/if}
   {/each}
@@ -90,6 +82,8 @@
     gap: 0;
   }
   .cell {
+    min-width: 0;
+    padding: 0;
     border: 1px solid var(--border);
     color: var(--text);
     font-size: clamp(14px, 4vw, 24px);
@@ -128,5 +122,4 @@
     font-family: system-ui, sans-serif;
     font-weight: 600;
   }
-  .notes { font-size: 10px; color: var(--text-muted); letter-spacing: 1px; }
 </style>

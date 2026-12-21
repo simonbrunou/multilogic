@@ -81,9 +81,60 @@ pub fn elapsed(ms: u64) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
+/// Left and right follow reading order. Up and down stay in one column.
+/// An edge keeps focus on the current cell. A stale selection re-enters at
+/// the first available button.
+pub fn navigate(
+    selected: Option<usize>,
+    cols: usize,
+    buttons: &[bool],
+    key: &str,
+) -> Option<usize> {
+    let (forward, step) = match key {
+        "ArrowLeft" => (false, 1),
+        "ArrowRight" => (true, 1),
+        "ArrowUp" if cols > 0 => (false, cols),
+        "ArrowDown" if cols > 0 => (true, cols),
+        _ => return None,
+    };
+    let Some(current) = selected.filter(|&i| buttons.get(i) == Some(&true)) else {
+        return buttons.iter().position(|&button| button);
+    };
+    let mut i = current;
+    loop {
+        let next = if forward {
+            i.checked_add(step)
+        } else {
+            i.checked_sub(step)
+        };
+        let Some(next) = next.filter(|&j| j < buttons.len()) else {
+            return Some(current);
+        };
+        if buttons[next] {
+            return Some(next);
+        }
+        i = next;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arrow_keys_skip_walls_and_recover_a_locked_selection() {
+        let buttons = [false, true, true, true, false, false, false, true, false];
+        let go = |i, key| navigate(i, 3, &buttons, key);
+        assert_eq!(go(None, "ArrowUp"), Some(1));
+        assert_eq!(go(Some(4), "ArrowRight"), Some(1));
+        assert_eq!(go(Some(2), "ArrowRight"), Some(3));
+        assert_eq!(go(Some(3), "ArrowLeft"), Some(2));
+        assert_eq!(go(Some(1), "ArrowDown"), Some(7));
+        assert_eq!(go(Some(7), "ArrowUp"), Some(1));
+        assert_eq!(go(Some(2), "ArrowDown"), Some(2));
+        assert_eq!(go(Some(2), "Tab"), None);
+        assert_eq!(navigate(None, 3, &[false; 9], "ArrowLeft"), None);
+    }
 
     #[test]
     fn old_links_keep_the_same_slot_and_seed() {

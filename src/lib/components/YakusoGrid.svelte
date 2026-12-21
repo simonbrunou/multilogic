@@ -1,6 +1,7 @@
 <script lang="ts">
   import { MARKED_ZERO, AUTO_ZERO, type YakusoGame } from '../play/yakuso-game';
   import { t } from '#lib/i18n/index.js';
+  import { cellView } from '../play/cell-view';
   import { gridKeyboard } from '../play/grid-nav';
 
   let {
@@ -19,18 +20,14 @@
     onselect: (i: number) => void;
   } = $props();
 
-  const cellView = $derived.by(() => { void tick; return [...game.cells]; });
+  const cells = $derived(cellView(game, game.instance.cols, tick));
   const cols = $derived(game.instance.cols);
   const rows = $derived(game.instance.rows);
-  const isZero = (v: number) => v === MARKED_ZERO || v === AUTO_ZERO;
-  const valueOf = (v: number) => (isZero(v) ? '0' : v !== 0 ? String(v) : t('aria.empty'));
-  const label = (i: number, v: number) =>
-    t('aria.cellAt', { row: Math.floor(i / cols) + 1, col: (i % cols) + 1, value: valueOf(v) });
   // Auto-filled zeros are read-only (locked), so they neither take input nor join keyboard nav.
   const isInput = (i: number) =>
-    i < cellView.length && !game.isGiven(i) && cellView[i] !== AUTO_ZERO;
-  const firstInput = $derived(cellView.findIndex((v, i) => !game.isGiven(i) && v !== AUTO_ZERO));
-  const tabStop = $derived(selected ?? firstInput);
+    i < cells.length && !game.isGiven(i) && cells[i].value !== AUTO_ZERO;
+  const firstInput = $derived(cells.findIndex((_, i) => isInput(i)));
+  const tabStop = $derived(selected !== null && isInput(selected) ? selected : firstInput);
   // One total per column; `null` is hidden — the player must deduce that column's sum.
   const totalCells = $derived(
     game.instance.totals.map((total) => ({
@@ -46,37 +43,33 @@
   role="grid"
   aria-label={t('aria.grid', { label: t('puzzle.yakuso') })}
   style="grid-template-columns: repeat({cols}, minmax(0, 1fr)); width: min(92vw, {cols * 56}px);"
-  use:gridKeyboard={{ cols, total: cellView.length, focusable: isInput, selected, onselect }}
+  {@attach gridKeyboard({ cols, total: cells.length, focusable: isInput, selected, onselect })}
 >
-  {#each cellView as v, i (i)}
+  {#each cells as cell, i (i)}
     {#if game.isGiven(i)}
-      <div class="cell given" role="gridcell">{v}</div>
-    {:else if v === AUTO_ZERO}
-      <div class="cell input auto-zero" role="gridcell" aria-label={label(i, v)}>
+      <div class="cell given" role="gridcell">{cell.value}</div>
+    {:else if cell.value === AUTO_ZERO}
+      <div class="cell input auto-zero" role="gridcell" aria-label={cell.label}>
         <span class="zero">0</span>
       </div>
     {:else}
       <button
-        class="cell input"
-        class:selected={selected === i}
-        class:conflict={highlightErrors && conflicts.has(i)}
+        class={['cell input', { selected: selected === i, conflict: highlightErrors && conflicts.has(i) }]}
         aria-current={selected === i ? 'true' : undefined}
-        aria-label={label(i, v)}
+        aria-label={cell.label}
         data-cell={i}
         tabindex={i === tabStop ? 0 : -1}
         onclick={() => onselect(i)}
       >
-        {#if v === MARKED_ZERO}<span class="zero">0</span>{:else if v !== 0}{v}{:else if game.notes[i].size}<span class="notes">{[...game.notes[i]].sort().join('')}</span>{/if}
+        {#if cell.value === MARKED_ZERO}<span class="zero">0</span>{:else if cell.value !== 0}{cell.value}{:else if cell.notes}<span class="notes">{cell.notes}</span>{/if}
       </button>
     {/if}
   {/each}
   {#each totalCells as cell, c (c)}
     <div
-      class="cell total"
+      class={['cell total', { 'hidden-total': cell.hidden, firsttotal: c === 0 }]}
       role="gridcell"
       aria-label={cell.aria}
-      class:hidden-total={cell.hidden}
-      class:firsttotal={c === 0}
     >{cell.text}</div>
   {/each}
 </div>
@@ -118,6 +111,5 @@
   /* A hidden total: the player must deduce this column's sum. */
   .cell.total.hidden-total { background: var(--surface-3); color: var(--text-muted); }
   .cell.total.hidden-total::before { content: '?'; opacity: 0.5; }
-  .notes { font-size: 10px; color: var(--text-muted); letter-spacing: 1px; }
   .legend { font-size: 12px; color: var(--text-muted); margin: 4px 0 0; }
 </style>

@@ -4,7 +4,7 @@
     { noteMode: boolean; onnote: () => void; onundo: () => void; onredo: () => void; onerase: () => void; onhint: () => void } = $props();
 </script>
 <div class="toolbar">
-  <button class="btn" class:is-active={noteMode} aria-pressed={noteMode} onclick={onnote}><span aria-hidden="true">✏️</span> {t('toolbar.notes')}</button>
+  <button class={['btn', { 'is-active': noteMode }]} aria-pressed={noteMode} onclick={onnote}><span aria-hidden="true">✏️</span> {t('toolbar.notes')}</button>
   <button class="btn" onclick={onundo}><span aria-hidden="true">↶</span> {t('toolbar.undo')}</button>
   <button class="btn" onclick={onredo}><span aria-hidden="true">↷</span> {t('toolbar.redo')}</button>
   <button class="btn" onclick={onerase}><span aria-hidden="true">⌫</span> {t('toolbar.erase')}</button>

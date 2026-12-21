@@ -53,6 +53,7 @@ enum Request {
     Stale(String, Vec<String>, serde_json::Value),
     Stats(serde_json::Value, Option<u64>),
     Daily(app::Link),
+    Navigate(Option<usize>, usize, Vec<bool>, String),
     DecodeShare(String),
     Elapsed(u64),
     Fallback(Vec<(String, Band)>, String, Band, Vec<u16>),
@@ -131,6 +132,9 @@ pub fn dispatch(json: &[u8]) -> Result<String, String> {
             encode(stats)
         }
         Request::Daily(link) => encode(link.daily()),
+        Request::Navigate(selected, cols, buttons, key) => {
+            encode(app::navigate(selected, cols, &buttons, &key))
+        }
         Request::DecodeShare(hash) => encode(app::Link::decode(&hash)),
         Request::Elapsed(ms) => encode(app::elapsed(ms)),
         Request::Fallback(entries, puzzle, target, seed) => {
