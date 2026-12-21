@@ -190,6 +190,26 @@ it('adds a missed statistics write to the current totals exactly once', async ()
   expect(storage.getStats('sudoku', 'daily')).toEqual({ ...score, solved: 2, totalMs: 22000 });
 });
 
+it.each(['digit', 'replay'])('retries a missing score when replacing a failed %s before departure', async action => {
+  const { storage, full, session } = setup();
+  full.add('ml:stats');
+  await session.persist(win, 'edit');
+  const digit = (n: number) => ({ ...move, cells: [n, ...win.cells.slice(1)] });
+  await session.persist(digit(0), 'edit');
+  full.add(key);
+  await session.persist(action === 'digit' ? digit(1) : win, 'edit');
+  expect(storage.loadGame(slot)).toEqual({ ...digit(0), recorded: true });
+  expect(storage.getStats('sudoku', 'daily').solved).toBe(0);
+  full.clear();
+  storage.recordSolve('sudoku', 'daily', 12000);
+  await session.persist(digit(2), 'edit');
+  expect(storage.loadGame(slot)).toEqual({ ...digit(2), recorded: true });
+  const expected = { ...score, solved: 2, totalMs: 22000 };
+  expect(storage.getStats('sudoku', 'daily')).toEqual(expected);
+  await session.persist(digit(2), 'leave');
+  expect(storage.getStats('sudoku', 'daily')).toEqual(expected);
+});
+
 it('preserves previous statistics when a retry temporarily cannot read them', async () => {
   const { storage, full, unreadable, session } = setup();
   storage.recordSolve('sudoku', 'daily', 12000);
@@ -305,3 +325,59 @@ it.each(['follow', 'stale Undo', 'unfinished'])('reconciles a failed write with 
   await session.persist(move, 'leave');
   expect(storage.getStats('sudoku', 'daily')).toEqual({ solved: 1, totalMs: 30000, bestMs: 30000 });
 });
+
+it('follows Undo after a peer replay even when the saved position returns to the original bytes', async () => {
+  const { storage, full, session } = setup();
+  await session.persist(win, 'edit');
+  await session.persist(move, 'edit');
+  const other = storage.open(slot, 'sudoku', true);
+  const before = session.saved;
+  full.add(key);
+  await session.persist({ ...win, hintsUsed: 3 }, 'edit');
+  full.clear();
+  await other.persist(win, 'edit');
+  const restore = vi.fn();
+  expect(session.follow(restore)).toEqual({ ...win, recorded: true });
+  expect(session.saved).toEqual(before);
+  expect(restore).not.toHaveBeenCalled();
+  await other.persist(move, 'edit');
+  expect(storage.loadGame(slot)).toEqual(before);
+  session.follow(restore);
+  session.follow(restore);
+  expect(restore).toHaveBeenCalledExactlyOnceWith(before);
+  expect(storage.getStats('sudoku', 'daily')).toEqual(score);
+});
+
+it.each(['share', 'peer Undo', 'local Undo', 'unfinished', 'different board'])(
+  'checks a peer win after the first daily save failed, %s', async action => {
+    const { storage, full } = setup();
+    storage.clearGame(slot);
+    const local = storage.open(slot, 'sudoku', true);
+    const other = storage.open(slot, 'sudoku', true);
+    full.add(key);
+    await local.persist(start, 'new');
+    await local.persist(action === 'unfinished' ? move : win, 'edit');
+    full.clear();
+    const peer = { ...win, hintsUsed: 4, elapsedMs: 30000 };
+    if (action === 'different board') peer.instance = '0'.repeat(81);
+    await other.persist(peer, 'new');
+    const restore = vi.fn();
+    const shared = local.follow(restore);
+    const counted = { ...peer, recorded: true };
+    expect(restore).not.toHaveBeenCalled();
+    expect(local.saved).toBeNull();
+    if (action === 'unfinished') expect(shared).toBeUndefined();
+    else if (action === 'different board') expect(shared?.elapsedMs).toBe(10000);
+    else expect(shared).toEqual(counted);
+    if (action === 'peer Undo') {
+      await other.persist(move, 'edit');
+      local.follow(restore);
+      expect(restore).toHaveBeenCalledExactlyOnceWith({ ...move, elapsedMs: 30000, recorded: true });
+    } else {
+      if (action === 'local Undo') expect(await local.persist(move, 'edit')).toEqual(counted);
+      await local.persist(move, 'leave');
+      expect(storage.loadGame(slot)).toEqual(counted);
+    }
+    expect(storage.getStats('sudoku', 'daily')).toEqual({ solved: 1, totalMs: 30000, bestMs: 30000 });
+  }
+);

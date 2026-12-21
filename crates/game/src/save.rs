@@ -134,7 +134,7 @@ impl Save {
 
 #[derive(Deserialize)]
 pub struct Follow {
-    seen: Save,
+    seen: Option<Save>,
     saved: Save,
     #[serde(default)]
     rejected: Option<Save>,
@@ -150,11 +150,13 @@ impl Follow {
             rejected,
             pending,
         } = self;
-        // A failed write is still eligible after a clock update. A different
-        // position or a counted win makes it a competing edit instead.
-        let competing = pending.as_ref().filter(|_| !seen.same_play(saved));
+        // A clock update alone leaves a pending edit eligible. If the first
+        // save failed, the first stored position belongs to another tab.
+        let seen = seen.as_ref();
+        let unchanged = seen.is_some_and(|prior| prior.same_play(saved));
+        let competing = pending.as_ref().filter(|_| !unchanged);
         if let Some(editor) = rejected.as_ref().or(competing) {
-            if !seen.same_board(saved) || !editor.same_board(saved) {
+            if !editor.same_board(saved) || seen.is_some_and(|prior| !prior.same_board(saved)) {
                 return None;
             }
             // Don't reveal a solution to a player who is still working.
@@ -164,11 +166,11 @@ impl Follow {
             // Undo can bring storage back to the last position this tab saw.
             // The rejected edit is still on the screen. Only the save knows
             // whether a win for this board has already counted.
-            if !editor.same_position(saved) || !seen.same_play(saved) {
+            if !editor.same_position(saved) || !unchanged {
                 return Some(Update::Progress);
             }
         }
-        seen.update_from(saved)
+        seen?.update_from(saved)
     }
 }
 
@@ -375,11 +377,36 @@ mod tests {
     }
 
     #[test]
+    fn a_daily_with_no_prior_save_only_shares_the_result_with_a_finisher() {
+        let mut winner = game();
+        winner.difficulty = Difficulty::Daily;
+        winner.solved = true;
+        winner.recorded = true;
+        winner.elapsed_ms = 30000;
+        let mut editor = winner.clone();
+        editor.elapsed_ms = 10000;
+        let follow = |pending: &Save| {
+            serde_json::from_value::<Follow>(json!({
+                "seen": null, "saved": winner, "pending": pending
+            }))
+            .unwrap()
+            .decide()
+        };
+        assert_eq!(follow(&editor), Some(Update::Win));
+        editor.solved = false;
+        editor.recorded = false;
+        assert_eq!(follow(&editor), None);
+        editor.solved = true;
+        editor.instance = "replacement".into();
+        assert_eq!(follow(&editor), None);
+    }
+
+    #[test]
     fn a_failed_finish_can_follow_a_competing_win_and_its_undo() {
         let mut finish = game();
         finish.solved = true;
         let mut state = Follow {
-            seen: game(),
+            seen: Some(game()),
             saved: game(),
             rejected: None,
             pending: Some(finish),
@@ -394,7 +421,7 @@ mod tests {
         assert_eq!(state.decide(), None);
         state.saved.solved = false;
         assert_eq!(state.decide(), Some(Update::Progress));
-        state.seen = state.saved.clone();
+        state.seen = Some(state.saved.clone());
         state.pending.as_mut().unwrap().solved = true;
         assert_eq!(state.decide(), None);
     }
@@ -404,7 +431,7 @@ mod tests {
         let mut editor = game();
         editor.solved = true;
         let mut state = Follow {
-            seen: game(),
+            seen: Some(game()),
             saved: game(),
             rejected: Some(editor),
             pending: None,
@@ -416,12 +443,12 @@ mod tests {
         assert_eq!(state.decide(), Some(Update::Win));
         state.saved.instance = "replacement".into();
         assert_eq!(state.decide(), None);
-        state.saved.instance = state.seen.instance.clone();
+        state.saved.instance = state.seen.as_ref().unwrap().instance.clone();
         state.rejected = Some(game());
         assert_eq!(state.decide(), None);
         state.saved.solved = false;
         assert_eq!(state.decide(), Some(Update::Progress));
-        state.seen = state.saved.clone();
+        state.seen = Some(state.saved.clone());
         assert_eq!(state.decide(), None);
     }
 

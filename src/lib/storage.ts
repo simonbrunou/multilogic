@@ -166,19 +166,20 @@ export function createStorage(backend: StorageLike) {
     }
 
     function saveInput(next: Snapshot, reason: Reason, accepted?: Accepted) {
+      let replaced: Unwritten | undefined;
       if (unwritten && reason === 'edit') {
         // The latest edit replaces every earlier move except a first win.
         // If only that win fits now, keep just this edit for the next retry.
         unwritten.afterWin = undefined;
         if (!unwritten.next.solved || (unwritten.reason === 'edit' && unwritten.before?.recorded)) {
-          const previous = unwritten;
+          replaced = unwritten;
           unwritten = undefined;
-          return commit(next, previous.reason, accepted, previous);
         }
       }
+      // Replacing a failed edit still needs to retry outstanding scores.
       retry();
       if (reason === 'new') unwritten = undefined;
-      if (!unwritten) return commit(next, reason, accepted);
+      if (!unwritten) return commit(next, replaced?.reason ?? reason, accepted, replaced);
       // Preserve a first finish and the newest position after Undo until
       // both can be written in that order.
       if (reason === 'edit') unwritten.afterWin = next;
@@ -229,9 +230,11 @@ export function createStorage(backend: StorageLike) {
         // the visible result, and hide it after Undo.
         const editor = unwritten?.afterWin ?? unwritten?.next;
         const localWin = editor?.solved && unwritten ? { ...editor, elapsedMs: unwritten.next.elapsedMs } : undefined;
-        if (!seen || !saved) return localWin;
+        if (!saved) return localWin;
+        // Compare Undo with the result on screen. The original position
+        // remains the write guard even if the first save never succeeded.
         const update = call<'progress' | 'clock' | 'win' | null>('follow', {
-          seen, saved, rejected: rejected?.attempted,
+          seen: sharedWin ?? seen, saved, rejected: rejected?.attempted,
           pending: editor ?? sharedWin
         });
         if (!update) return localWin;

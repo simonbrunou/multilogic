@@ -218,3 +218,124 @@ test('a returning tab keeps the active timer after a competing move cancels a fa
   expect(await board(peer, slot)).toMatchObject({ elapsedMs: 70000, recorded: true, solved: true });
   expect(await wins(peer, 'daily')).toBe(1);
 });
+
+test('a successful edit retries Statistics before the player leaves a failed replay', async ({ page }) => {
+  await open(page);
+  const stats = await page.evaluateHandle(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, value) {
+      if (this === localStorage && k === 'ml:stats') throw new DOMException('Full', 'QuotaExceededError');
+      set.call(this, k, value);
+    };
+    return () => { Storage.prototype.setItem = set; };
+  });
+  await page.keyboard.press(original.solution[0]);
+  await expect(page.locator('.solved .time')).toContainText('0:10');
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await drain(page);
+  await first(page).click();
+  await failNextWrite(page, 'ml:game:' + slot);
+  await page.keyboard.press(original.solution[0]);
+  await expect(page.locator('.solved .time')).toContainText('0:10');
+  await expect(page.locator('body')).toHaveAttribute('data-failed', 'ml:game:' + slot);
+  expect(await wins(page, 'daily')).toBe(0);
+  await stats.evaluate(restore => restore());
+  await first(page).click();
+  await page.keyboard.press('2');
+  await drain(page);
+  expect((await board(page, slot)).cells[0]).toBe(2);
+  expect(await wins(page, 'daily')).toBe(1);
+  await page.reload();
+  await expect(first(page)).toHaveText('2');
+  expect(await wins(page, 'daily')).toBe(1);
+});
+
+test('a peer can Undo its replay back to the position before a failed replay', async ({ context, page }) => {
+  await open(page);
+  await page.keyboard.press(original.solution[0]);
+  await expect(page.locator('.solved .time')).toContainText('0:10');
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await drain(page);
+  const before = await board(page, slot);
+  const peer = await context.newPage();
+  await peer.goto(url);
+  await first(peer).click();
+  await first(page).click();
+  await failNextWrite(page, 'ml:game:' + slot);
+  await page.keyboard.press(original.solution[0]);
+  await expect(page.locator('.solved .time')).toContainText('0:10');
+  expect(await board(page, slot)).toEqual(before);
+  await page.evaluate(key => {
+    window.addEventListener('storage', e => {
+      if (e.key === key && e.newValue) document.body.dataset.peerSolved = String(JSON.parse(e.newValue).data.solved);
+    });
+  }, 'ml:game:' + slot);
+  await peer.keyboard.press(original.solution[0]);
+  await expect(page.locator('body')).toHaveAttribute('data-peer-solved', 'true');
+  await peer.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.locator('body')).toHaveAttribute('data-peer-solved', 'false');
+  expect(await board(page, slot)).toEqual(before);
+  await expect(first(page)).toHaveText('');
+  await expect(page.locator('.solved')).toHaveCount(0);
+  expect(await wins(page, 'daily')).toBe(1);
+});
+
+async function prepareUnsavedDaily(tab: Page) {
+  await tab.addInitScript(key => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, value) {
+      if (this === localStorage && k === key && !document.body.dataset.allowSave) {
+        document.body.dataset.blocked = JSON.parse(value).data.cells.join('');
+        throw new DOMException('Full', 'QuotaExceededError');
+      }
+      set.call(this, k, value);
+    };
+  }, 'ml:game:' + slot);
+  await tab.goto(url);
+  await first(tab).click();
+  await tab.evaluate(({ instance, solution }) => {
+    for (let i = 1; i < instance.length; i++) {
+      if (instance[i] !== '0') continue;
+      document.querySelector<HTMLElement>('[data-cell="' + i + '"]')!.click();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: solution[i] }));
+    }
+  }, original);
+  await drain(tab);
+  await expect(tab.locator('body')).toHaveAttribute('data-blocked', '0' + original.solution.slice(1));
+  await first(tab).click();
+}
+
+test('a daily with no initial save times the winning edit between display updates', async ({ page }) => {
+  await page.clock.setFixedTime(at(0));
+  await prepareUnsavedDaily(page);
+  await page.evaluate(({ ms, digit }) => {
+    Date.now = () => ms;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: digit }));
+  }, { ms: at(10).getTime(), digit: original.solution[0] });
+  await expect(page.locator('.solved .time')).toContainText('0:10');
+  expect(await shareWinningTime(page)).toContain(' · 0:10 · ');
+  expect(await wins(page, 'daily')).toBe(0);
+});
+
+test('a daily with no initial save follows a peer win and Undo', async ({ context, page }) => {
+  const peer = await context.newPage();
+  await page.clock.setFixedTime(at(0));
+  await prepareUnsavedDaily(page);
+  await prepareUnsavedDaily(peer);
+  await page.clock.setFixedTime(at(10));
+  await expect(page.getByRole('timer')).toContainText('0:10');
+  await page.keyboard.press(original.solution[0]);
+  await expect(page.locator('.solved .time')).toContainText('0:10');
+  expect(await page.evaluate(k => localStorage.getItem(k), 'ml:game:' + slot)).toBeNull();
+  for (const tab of [page, peer]) await tab.evaluate(() => { document.body.dataset.allowSave = 'yes'; });
+  await peer.clock.setFixedTime(at(30));
+  await expect(peer.getByRole('timer')).toContainText('0:30');
+  await peer.keyboard.press(original.solution[0]);
+  await expect(peer.locator('.solved .time')).toContainText('0:30');
+  await expect(page.locator('.solved .time')).toContainText('0:30');
+  expect(await shareWinningTime(page)).toContain(' · 0:30 · ');
+  await peer.getByRole('button', { name: 'Undo' }).click();
+  await expect(first(page)).toHaveText('');
+  await expect(page.locator('.solved')).toHaveCount(0);
+  expect(await wins(page, 'daily')).toBe(1);
+});

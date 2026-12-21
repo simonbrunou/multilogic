@@ -35,8 +35,10 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
   }
 
   async function showBoard(slot: Slot | undefined, resumed: boolean) {
-    if (slot?.saved && slot.saved.instance === board?.instance) {
-      const joining = liveClock(slot.key, slot.saved, store.startedAt, resumed);
+    if (slot && board) {
+      // A new game needs its clock even when storage rejected its first save.
+      const position = resumed && slot.saved ? slot.saved : store.snapshot(board, active?.link ? 'daily' : difficulty);
+      const joining = liveClock(slot.key, position, store.startedAt, resumed);
       clock = joining;
       if (joining) {
         loading = true;
