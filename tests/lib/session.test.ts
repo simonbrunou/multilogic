@@ -20,6 +20,35 @@ function memory() {
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
+it('keeps both version 3 board formats when the old clock ran backwards', () => {
+  const storage = memory();
+  for (const [slot, type, save] of [[sudoku, 'sudoku', start], [greco, 'grecolatin', symbols]] as const) {
+    for (const elapsedMs of [-30000, 0, 30000]) {
+      storage.saveGame(slot, { ...save, elapsedMs });
+      expect(storage.open(slot, type, true).saved).toEqual({ ...save, elapsedMs: Math.max(0, elapsedMs) });
+    }
+  }
+});
+
+it('keeps prior wins after a clock adjustment and accepts the next valid best time', () => {
+  const stats = {
+    'sudoku:hard': { solved: 11, bestMs: -30000, totalMs: 970000 },
+    'sudoku:easy': { solved: 1, bestMs: -1000, totalMs: -1000 },
+    'sudoku:expert': { solved: 2, bestMs: 0, totalMs: 3000 }
+  };
+  let value = JSON.stringify(stats);
+  const storage = createStorage({
+    getItem: () => value,
+    setItem: (_, data) => { value = data; },
+    removeItem: () => {}
+  });
+  expect(storage.getStats('sudoku', 'hard')).toEqual({ solved: 11, bestMs: null, totalMs: 970000 });
+  expect(storage.getStats('sudoku', 'easy')).toEqual({ solved: 1, bestMs: null, totalMs: 0 });
+  expect(storage.getStats('sudoku', 'expert')).toEqual(stats['sudoku:expert']);
+  storage.recordSolve('sudoku', 'hard', 47000);
+  expect(JSON.parse(value)).toEqual({ ...stats, 'sudoku:hard': { solved: 12, bestMs: 47000, totalMs: 1017000 } });
+});
+
 it('keeps the winning save when another tab edits or solves an older snapshot', async () => {
   const storage = memory();
   const first = storage.open(sudoku, 'sudoku', true);

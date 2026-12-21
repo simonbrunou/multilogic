@@ -4,6 +4,16 @@ use crate::{Band, Puzzle};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+// Older clients used wall-clock differences and could store negative times.
+// Repair only those fields so the rest of the version 3 payload still loads.
+fn repair_duration(data: &mut Value, key: &str, replacement: Value) {
+    if let Some(value) = data.get_mut(key)
+        && value.as_i64().is_some_and(|n| n < 0)
+    {
+        *value = replacement;
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Stats {
@@ -13,6 +23,12 @@ pub struct Stats {
 }
 
 impl Stats {
+    pub fn from_stored(mut data: Value) -> Self {
+        repair_duration(&mut data, "bestMs", Value::Null);
+        repair_duration(&mut data, "totalMs", Value::from(0));
+        serde_json::from_value(data).unwrap_or_default()
+    }
+
     pub fn record(&mut self, ms: u64) {
         self.solved = self.solved.saturating_add(1);
         self.total_ms = self.total_ms.saturating_add(ms);
@@ -60,7 +76,8 @@ pub struct Save {
 impl Save {
     /// Check the version 3 payload. The play modules validate each clue and
     /// the size of the restored board against its deserialized instance.
-    pub fn resume(data: Value, puzzle: Puzzle, daily: bool) -> Option<Self> {
+    pub fn resume(mut data: Value, puzzle: Puzzle, daily: bool) -> Option<Self> {
+        repair_duration(&mut data, "elapsedMs", Value::from(0));
         let save: Self = serde_json::from_value(data).ok()?;
         let symbols = matches!(save.progress, Progress::Symbols { .. });
         (puzzle == save.puzzle

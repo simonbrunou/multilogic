@@ -136,7 +136,7 @@ pub fn dispatch(json: &[u8]) -> Result<String, String> {
         Request::Checkpoint(checkpoint) => encode(checkpoint.decide()),
         Request::Stale(slot, keep, data) => encode(save::stale(&slot, &keep, &data)),
         Request::Stats(data, ms) => {
-            let mut stats = serde_json::from_value::<save::Stats>(data).unwrap_or_default();
+            let mut stats = save::Stats::from_stored(data);
             if let Some(ms) = ms {
                 stats.record(ms);
             }

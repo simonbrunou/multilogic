@@ -28,5 +28,6 @@ On an unfinished numeric board, changing difficulty asks for confirmation if the
 
 - Free play uses `play:TYPE`. A daily uses `daily:TYPE:YYYY-MM-DD` in UTC. A matching `/daily/TYPE#TYPE:YYYY-MM-DD` link selects that date. Keep the requested difficulty separate from the achieved band.
 - Keep the `ml:game:` prefix and version 3 envelope. Numeric saves hold cells, sparse notes and a serialized solution. Greco-Latin saves hold separate digit and letter arrays with `-1` for missing halves. Keep elapsed milliseconds, hint count, solved and recorded flags. See `tests/compat/saves.json` for examples from the same revision.
+- A clock change could give older saves a negative time. Read negative elapsed and total times as zero. Treat a negative best time as missing until the next win. Keep the existing win count and any valid times, including zero.
 - Count a win once per board, even across a reload. Statistics group free play by type and requested band. Dailies have a separate group per type. Test two tabs before changing persistence.
 - Keep French and English labels, light and dark themes and one keyboard tab stop per playable grid. Left and right move in reading order. Up and down scan a column. Follow [grid conventions](conventions.md) before changing cell markup.
