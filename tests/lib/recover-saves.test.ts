@@ -10,7 +10,7 @@ const move = { ...start, notes: [], elapsedMs: 10000 };
 const win = { ...move, cells: Array.from(move.solution, Number), solved: true };
 const score = { solved: 1, totalMs: 10000, bestMs: 10000 };
 
-function setup() {
+function setup(blocked?: (data: SavedGame) => boolean) {
   const values = new Map<string, string>();
   const full = new Set<string>();
   const unreadable = new Set<string>();
@@ -20,7 +20,9 @@ function setup() {
       return values.get(k) ?? null;
     },
     setItem(k, v) {
-      if (full.has(k)) throw new DOMException('Full', 'QuotaExceededError');
+      if (full.has(k) || (k === key && blocked?.(JSON.parse(v).data))) {
+        throw new DOMException('Full', 'QuotaExceededError');
+      }
       values.set(k, v);
     },
     removeItem: k => { values.delete(k); }
@@ -200,4 +202,106 @@ it('preserves previous statistics when a retry temporarily cannot read them', as
   expect(storage.getStats('sudoku', 'daily').totalMs).toBe(12000);
   await session.persist(move, 'leave');
   expect(storage.getStats('sudoku', 'daily')).toEqual({ ...score, solved: 2, totalMs: 22000 });
+});
+
+it.each([0, 2])('keeps the last digit %i when only the win fits before recovery', async digit => {
+  let partial = false;
+  const { storage, full, session } = setup(data => partial && !data.solved);
+  const position = (n: number) => ({ ...move, cells: [n, ...win.cells.slice(1)] });
+  full.add(key);
+  await session.persist(win, 'edit');
+  await session.persist(position(0), 'edit');
+  partial = true;
+  full.clear();
+  await session.persist(position(1), 'edit');
+  await session.persist(position(digit), 'edit');
+  expect(storage.loadGame(slot)).toEqual({ ...win, recorded: true });
+  partial = false;
+  await session.persist(position(digit), 'leave');
+  expect(storage.loadGame(slot)).toEqual({ ...position(digit), recorded: true });
+  expect(storage.getStats('sudoku', 'daily')).toEqual(score);
+});
+
+it.each(['read', 'write'])('keeps a failed win at its input time after a denied %s and a later clock update', async failure => {
+  const { storage, full, unreadable, session } = setup();
+  const blocked = failure === 'read' ? unreadable : full;
+  blocked.add(key);
+  await session.persist(win, 'edit');
+  blocked.clear();
+  const later = { ...start, elapsedMs: 30000 };
+  storage.saveGame(slot, later);
+  session.follow(vi.fn());
+  expect(session.saved).toEqual(later);
+  await session.persist(win, 'leave');
+  expect(storage.loadGame(slot)).toEqual({ ...win, recorded: true });
+  expect(storage.getStats('sudoku', 'daily')).toEqual(score);
+});
+
+it('shows the time chosen on a failed finish even if another tab had already played longer', async () => {
+  const { storage, full, session } = setup();
+  storage.saveGame(slot, { ...start, elapsedMs: 20000 });
+  full.add(key);
+  const accepted = vi.fn();
+  await session.persist(win, 'edit', accepted);
+  expect(session.follow(vi.fn())?.elapsedMs).toBe(20000);
+  expect(accepted).not.toHaveBeenCalled();
+  expect(storage.getStats('sudoku', 'daily').solved).toBe(0);
+  full.clear();
+  storage.saveGame(slot, { ...start, elapsedMs: 30000 });
+  await session.persist(win, 'leave');
+  expect(storage.loadGame(slot)).toEqual({ ...win, elapsedMs: 20000, recorded: true });
+  expect(storage.getStats('sudoku', 'daily')).toEqual({ solved: 1, totalMs: 20000, bestMs: 20000 });
+});
+
+it('uses the recorded time when a read fails during replay after Undo', async () => {
+  const { storage, unreadable, session } = setup();
+  await session.persist(win, 'edit');
+  await session.persist(move, 'edit');
+  unreadable.add(key);
+  await session.persist({ ...win, elapsedMs: 30000 }, 'edit');
+  expect(session.follow(vi.fn())?.elapsedMs).toBe(10000);
+  unreadable.clear();
+  await session.persist(win, 'leave');
+  expect(storage.loadGame(slot)).toEqual({ ...win, recorded: true });
+  expect(storage.getStats('sudoku', 'daily')).toEqual(score);
+});
+
+it('shows the latest hint count and the first finish time while a replay is waiting for storage', async () => {
+  const { storage, full, session } = setup();
+  full.add(key);
+  await session.persist(win, 'edit');
+  await session.persist(move, 'edit');
+  expect(session.follow(vi.fn())).toBeUndefined();
+  const replay = { ...win, hintsUsed: 3, elapsedMs: 15000 };
+  await session.persist(replay, 'edit');
+  expect(session.follow(vi.fn())).toMatchObject({ hintsUsed: 3, elapsedMs: 10000 });
+  full.clear();
+  await session.persist(replay, 'leave');
+  expect(storage.loadGame(slot)).toEqual({ ...win, hintsUsed: 3, recorded: true });
+  expect(storage.getStats('sudoku', 'daily')).toEqual(score);
+});
+
+it.each(['follow', 'stale Undo', 'unfinished'])('reconciles a failed write with the counted win in another tab via %s', async action => {
+  const { storage, full, session } = setup();
+  const other = storage.open(slot, 'sudoku', true);
+  full.add(key);
+  await session.persist(win, 'edit');
+  if (action === 'unfinished') await session.persist(move, 'edit');
+  full.clear();
+  const peer = { ...win, hintsUsed: 4, elapsedMs: 30000 };
+  await other.persist(peer, 'edit');
+  const restore = vi.fn();
+  const counted = { ...peer, recorded: true };
+  expect(session.follow(restore)).toEqual(action === 'unfinished' ? undefined : counted);
+  expect(restore).not.toHaveBeenCalled();
+  if (action === 'stale Undo') {
+    expect(await session.persist(move, 'edit')).toEqual(counted);
+    expect(storage.loadGame(slot)).toEqual(counted);
+  } else {
+    await other.persist(start, 'edit');
+    session.follow(restore);
+    expect(restore).toHaveBeenCalledExactlyOnceWith({ ...start, elapsedMs: 30000, recorded: true });
+  }
+  await session.persist(move, 'leave');
+  expect(storage.getStats('sudoku', 'daily')).toEqual({ solved: 1, totalMs: 30000, bestMs: 30000 });
 });

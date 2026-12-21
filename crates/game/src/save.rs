@@ -138,6 +138,8 @@ pub struct Follow {
     saved: Save,
     #[serde(default)]
     rejected: Option<Save>,
+    #[serde(default)]
+    pending: Option<Save>,
 }
 
 impl Follow {
@@ -146,8 +148,12 @@ impl Follow {
             seen,
             saved,
             rejected,
+            pending,
         } = self;
-        if let Some(editor) = rejected {
+        // A failed write is still eligible after a clock update. A different
+        // position or a counted win makes it a competing edit instead.
+        let competing = pending.as_ref().filter(|_| !seen.same_play(saved));
+        if let Some(editor) = rejected.as_ref().or(competing) {
             if !seen.same_board(saved) || !editor.same_board(saved) {
                 return None;
             }
@@ -177,6 +183,7 @@ pub struct Write {
 pub enum Reason {
     New,
     Edit,
+    RetryWin,
     Leave,
     Clock,
 }
@@ -222,6 +229,9 @@ impl Checkpoint {
         if reason == Reason::Clock && (next.solved || !stored.as_ref()?.same_play(&next)) {
             return None;
         }
+        if reason == Reason::RetryWin && !next.solved {
+            return None;
+        }
         // Never overwrite progress this tab did not see, or recreate a slot
         // pruned elsewhere. A different elapsed time alone is safe to merge.
         match (&seen, &stored) {
@@ -234,6 +244,10 @@ impl Checkpoint {
                     // Undo and replay don't change the time already counted.
                     next.elapsed_ms = if latest.recorded {
                         latest.elapsed_ms
+                    } else if reason == Reason::RetryWin {
+                        // The player finished before a later clock-only write.
+                        // Keep the time of the first attempt, even after Undo.
+                        next.elapsed_ms.max(prior.elapsed_ms)
                     } else {
                         next.elapsed_ms.max(latest.elapsed_ms)
                     };
@@ -333,6 +347,59 @@ mod tests {
     }
 
     #[test]
+    fn retrying_a_finish_keeps_its_time_but_rechecks_the_position() {
+        let start = game();
+        let mut finish = start.clone();
+        finish.solved = true;
+        finish.elapsed_ms = 10000;
+        let mut later = start.clone();
+        later.elapsed_ms = 30000;
+        let fresh = write(&start, &later, finish.clone(), Reason::Edit).unwrap();
+        assert_eq!(fresh.save.elapsed_ms, 30000);
+        let win = write(&start, &start, finish, Reason::Edit).unwrap().save;
+        let retry = |stored: &Save| write(&start, stored, win.clone(), Reason::RetryWin);
+        let recovered = retry(&later).unwrap();
+        assert_eq!(recovered.save, win);
+        assert!(recovered.count);
+        assert!(retry(&win).is_none());
+        let mut changed = later.clone();
+        changed.hints_used += 1;
+        assert!(retry(&changed).is_none());
+        changed = later.clone();
+        changed.recorded = true;
+        assert!(retry(&changed).is_none());
+        changed = later.clone();
+        changed.instance = "replacement".into();
+        assert!(retry(&changed).is_none());
+        assert!(write(&start, &later, later.clone(), Reason::RetryWin).is_none());
+    }
+
+    #[test]
+    fn a_failed_finish_can_follow_a_competing_win_and_its_undo() {
+        let mut finish = game();
+        finish.solved = true;
+        let mut state = Follow {
+            seen: game(),
+            saved: game(),
+            rejected: None,
+            pending: Some(finish),
+        };
+        assert_eq!(state.decide(), None);
+        state.saved.elapsed_ms += 1000;
+        assert_eq!(state.decide(), Some(Update::Clock));
+        state.saved.recorded = true;
+        state.saved.solved = true;
+        assert_eq!(state.decide(), Some(Update::Win));
+        state.pending = Some(game());
+        assert_eq!(state.decide(), None);
+        state.saved.solved = false;
+        assert_eq!(state.decide(), Some(Update::Progress));
+        state.seen = state.saved.clone();
+        state.pending.as_mut().unwrap().solved = true;
+        assert_eq!(state.decide(), None);
+    }
+
+    #[test]
     fn a_rejected_edit_compares_the_visible_position_with_the_latest_save() {
         let mut editor = game();
         editor.solved = true;
@@ -340,6 +407,7 @@ mod tests {
             seen: game(),
             saved: game(),
             rejected: Some(editor),
+            pending: None,
         };
         assert_eq!(state.decide(), Some(Update::Progress));
         state.saved.recorded = true;

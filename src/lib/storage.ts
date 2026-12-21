@@ -111,6 +111,7 @@ export function createStorage(backend: StorageLike) {
     let pendingTime = 0;
     const pending = new Map<number, () => Snapshot | null>();
     let unwritten: Unwritten | undefined;
+    let sharedWin: Snapshot | undefined;
     const scores: { difficulty: string; elapsedMs: number }[] = [];
 
     function countWins() {
@@ -124,11 +125,16 @@ export function createStorage(backend: StorageLike) {
     function commit(next: Snapshot, reason: Reason | 'clock', accepted?: Accepted, retrying?: Unwritten): Snapshot | null {
       const stored = latest();
       const before = retrying ? retrying.before : seen;
-      const change = stored === undefined ? undefined : call<Write | null>('checkpoint', { seen: before, stored, next, reason });
+      const retryWin = reason === 'edit' && retrying?.next.solved && next.solved;
+      // On a denied read, compute the local result from the last known
+      // position. Only a successful read can authorize a write.
+      const change = call<Write | null>('checkpoint', {
+        seen: before, stored: stored === undefined ? before : stored, next, reason: retryWin ? 'retrywin' : reason
+      });
       if (change === null) return stored ?? null;
-      if (!change || !saveGame(slot, change.save)) {
+      if (stored === undefined || !saveGame(slot, change.save)) {
         if (reason === 'new' || reason === 'edit') {
-          unwritten = { before, next: change?.save ?? next, reason, afterWin: retrying?.afterWin };
+          unwritten = { before, next: change.save, reason, afterWin: retrying?.afterWin };
         }
         return null;
       }
@@ -160,12 +166,15 @@ export function createStorage(backend: StorageLike) {
     }
 
     function saveInput(next: Snapshot, reason: Reason, accepted?: Accepted) {
-      if (unwritten && reason === 'edit' && !unwritten.next.solved) {
-        // A snapshot includes all previous moves. Keep the original guard
-        // even if the first write of a newly generated board failed.
-        const previous = unwritten;
-        unwritten = undefined;
-        return commit(next, previous.reason, accepted, previous);
+      if (unwritten && reason === 'edit') {
+        // The latest edit replaces every earlier move except a first win.
+        // If only that win fits now, keep just this edit for the next retry.
+        unwritten.afterWin = undefined;
+        if (!unwritten.next.solved || (unwritten.reason === 'edit' && unwritten.before?.recorded)) {
+          const previous = unwritten;
+          unwritten = undefined;
+          return commit(next, previous.reason, accepted, previous);
+        }
       }
       retry();
       if (reason === 'new') unwritten = undefined;
@@ -199,7 +208,13 @@ export function createStorage(backend: StorageLike) {
       key,
       correctClock,
       get saved() { return seen; },
-      refresh() { unwritten = undefined; seen = latest() ?? null; return seen; },
+      get pendingWin() { return !!unwritten?.next.solved; },
+      refresh() {
+        unwritten = undefined;
+        sharedWin = undefined;
+        seen = latest() ?? null;
+        return seen;
+      },
       follow(
         restore: (snapshot: Snapshot) => number | void,
         advanceClock?: (ms: number) => void,
@@ -209,26 +224,38 @@ export function createStorage(backend: StorageLike) {
         // result before following the position, including a later Undo.
         // If a daily disappeared, the decision still has the counted win.
         const saved = latest() ?? rejected?.stored;
-        if (returned < issued || !seen || !saved) return;
-        const update = call<'progress' | 'clock' | 'win' | null>('follow', { seen, saved, rejected: rejected?.attempted });
-        if (!update) return;
+        if (returned < issued) return;
+        // A replay can use another hint. Keep the first finish time with
+        // the visible result, and hide it after Undo.
+        const editor = unwritten?.afterWin ?? unwritten?.next;
+        const localWin = editor?.solved && unwritten ? { ...editor, elapsedMs: unwritten.next.elapsedMs } : undefined;
+        if (!seen || !saved) return localWin;
+        const update = call<'progress' | 'clock' | 'win' | null>('follow', {
+          seen, saved, rejected: rejected?.attempted,
+          pending: editor ?? sharedWin
+        });
+        if (!update) return localWin;
         // Share the counted result without letting a stale tab edit the win.
         if (update === 'win') {
           unwritten = undefined;
+          // Keep the original write guard, but follow Undo by the winner.
+          sharedWin = saved;
           return saved;
         }
         if (update === 'clock') {
           advanceClock?.(saved.elapsedMs);
           seen = saved;
-          return;
+          return localWin;
         }
         const elapsedMs = restore(saved);
         unwritten = undefined;
+        sharedWin = undefined;
         seen = saved;
         if (elapsedMs !== undefined) correctClock(elapsedMs);
       },
       async persist(next: Snapshot, reason: Reason, accepted?: Accepted) {
         if (reason === 'new') pendingTime = 0;
+        if (reason !== 'leave') sharedWin = undefined;
         const edit = ++issued;
         function apply() {
           pending.delete(edit);

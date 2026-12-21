@@ -67,8 +67,10 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     solved = next.solved;
     // A storage event can arrive while a successful save is returning too.
     follow(collision ? { attempted: next, stored: collision } : undefined);
-    // A competing edit can turn an attempted win back into an active game.
-    if (solved) leaveClock();
+    // Keep sharing the start while the finish can still lose to another
+    // tab's move. The displayed time stays stopped during the retry.
+    if (active?.slot?.pendingWin) return;
+    if (solved || active?.slot?.saved?.recorded) leaveClock();
     // An intervening Undo can supersede a rejected finish without a restore.
     else resumePlay();
   }
@@ -105,7 +107,7 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
       const win = active?.slot?.follow(save => {
         // A rejected finish stopped the display while the save was waiting.
         // Include that time before restore starts the clock at the new position.
-        if (rejected && !save.recorded) resumePlay();
+        if ((rejected || active?.slot?.pendingWin) && !save.recorded) resumePlay();
         const elapsedMs = save.recorded ? save.elapsedMs : Math.max(save.elapsedMs, store.elapsedNow());
         store.restore({ ...save, elapsedMs });
         if (save.recorded) {
@@ -118,6 +120,7 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
       if (win) {
         store.elapsedMs = win.elapsedMs;
         store.hintsUsed = win.hintsUsed;
+        if (!active?.slot?.pendingWin) leaveClock();
       }
     } catch { /* An invalid save from another tab does not replace this game. */ }
   }
