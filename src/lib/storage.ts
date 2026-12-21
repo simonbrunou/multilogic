@@ -54,12 +54,23 @@ export type Board = { type: PuzzleType; instance: string; solution: string };
 type Reason = 'new' | 'edit' | 'leave';
 type Accepted = (elapsedMs: number) => void;
 interface Write { save: Snapshot; count: boolean; existing?: boolean }
+type InputTime = (session: string | null) => number;
 interface Unwritten {
+  time?: InputTime;
   before: Snapshot | null;
   initial?: Snapshot;
   next: Snapshot;
   reason: 'edit' | 'new';
   afterWin?: Snapshot;
+}
+interface Attempt {
+  accepted?: Accepted;
+  retrying?: Unwritten;
+  time?: InputTime;
+}
+
+function withElapsed(save: Snapshot, elapsedMs = 0): Snapshot {
+  return elapsedMs > save.elapsedMs ? { ...save, elapsedMs } : save;
 }
 
 // A replay can change the hint count. Display the latest position with
@@ -187,26 +198,28 @@ export function createStorage(backend: StorageLike) {
       accepted?.(seen.elapsedMs);
     }
 
-    function checkpoint(next: Snapshot, reason: Reason | 'clock', stored: Snapshot | null | undefined, retrying?: Unwritten) {
+    function checkpoint(next: Snapshot, reason: Reason | 'clock', stored: Snapshot | null | undefined, { retrying, time }: Attempt) {
       // Another tab can create the same game while the first save fails.
       // Ask Rust to check an edit against the initial position in that case.
       const joining = stored && retrying?.initial;
       const before = joining ?? (retrying ? retrying.before : seen);
       const action = joining ? 'join' : reason;
+      const recovered = stored && session !== undefined ? time?.(session) : undefined;
       const retryWin = (joining || reason === 'edit') && retrying?.next.solved && next.solved;
       // A denied read can only produce a pending local position. Keep it
       // even if an event announced another tab's first save. A retry must
       // read the slot and check the original position before writing.
       return call<Write | null>('checkpoint', {
         seen: before, stored: stored === undefined ? before : stored,
-        hadSave: stored !== undefined && hadSave, next, reason: retryWin ? 'retrywin' : action
+        hadSave: stored !== undefined && hadSave, next: withElapsed(next, recovered), reason: retryWin ? 'retrywin' : action
       });
     }
 
-    function commit(next: Snapshot, reason: Reason | 'clock', accepted?: Accepted, retrying?: Unwritten): Snapshot | null {
+    function commit(next: Snapshot, reason: Reason | 'clock', attempt: Attempt = {}): Snapshot | null {
+      const { accepted, retrying, time } = attempt;
       if (state === 'pruned' || (state !== 'current' && reason !== 'new')) return null;
       const stored = latest();
-      const change = checkpoint(next, reason, stored, retrying);
+      const change = checkpoint(next, reason, stored, attempt);
       if (change === null) {
         if (state === 'replacing') state = 'rejected';
         return stored ?? null;
@@ -214,7 +227,7 @@ export function createStorage(backend: StorageLike) {
       if (stored === undefined || (!change.existing && !writeBoard(change.save))) {
         if (reason === 'new' || reason === 'edit') {
           const guard = retrying ?? { before: seen, initial: reason === 'new' && !seen ? next : undefined };
-          unwritten = { ...guard, next: change.save, reason };
+          unwritten = { ...guard, next: change.save, reason, time };
         }
         return null;
       }
@@ -229,9 +242,13 @@ export function createStorage(backend: StorageLike) {
       unwritten = undefined;
       // Recheck the position this tab originally saw. A rejected edit must
       // never become eligible just because the editor followed another tab.
-      const collision = commit(failed.next, failed.reason, () => {
-        if (failed.afterWin) commit(failed.afterWin, 'edit');
-      }, failed);
+      const collision = commit(failed.next, failed.reason, {
+        retrying: failed,
+        time: failed.time,
+        accepted: () => {
+          if (failed.afterWin) commit(failed.afterWin, 'edit');
+        }
+      });
       if (collision) return { attempted: pendingPosition(failed), stored: collision };
     }
 
@@ -242,7 +259,7 @@ export function createStorage(backend: StorageLike) {
       if (applied === issued) rejectedOnHide = retry() ?? rejectedOnHide;
     }
 
-    function saveInput(next: Snapshot, reason: Reason, accepted?: Accepted) {
+    function saveInput(next: Snapshot, reason: Reason, accepted?: Accepted, time?: InputTime) {
       rejectedOnHide = undefined;
       let replaced: Unwritten | undefined;
       if (unwritten && reason === 'edit') {
@@ -260,7 +277,7 @@ export function createStorage(backend: StorageLike) {
         unwritten = undefined;
         if (state !== 'pruned' && seen !== null) state = 'replacing';
       }
-      if (!unwritten) return commit(next, replaced?.reason ?? reason, accepted, replaced);
+      if (!unwritten) return commit(next, replaced?.reason ?? reason, { accepted, retrying: replaced, time });
       // Preserve a first finish and the newest position after Undo until
       // both can be written in that order.
       if (reason === 'edit') unwritten.afterWin = next;
@@ -357,7 +374,7 @@ export function createStorage(backend: StorageLike) {
         seen = saved;
         if (elapsedMs !== undefined) correctClock(elapsedMs);
       },
-      async persist(next: Snapshot, reason: Reason, accepted?: Accepted) {
+      async persist(next: Snapshot, reason: Reason, accepted?: Accepted, time?: InputTime) {
         if (reason === 'new') pendingTime = 0;
         if (reason !== 'leave') sharedWin = undefined;
         const edit = ++issued;
@@ -368,8 +385,8 @@ export function createStorage(backend: StorageLike) {
           applied = edit;
           const rewind = pendingTime;
           pendingTime = 0;
-          const save = rewind > next.elapsedMs ? { ...next, elapsedMs: rewind } : next;
-          const collision = saveInput(save, reason, accepted);
+          const save = withElapsed(next, rewind);
+          const collision = saveInput(save, reason, accepted, time);
           if (reason === 'leave' || (!unwritten && !scores.length)) {
             globalThis.window?.removeEventListener('pagehide', flushFailed);
           } else {
@@ -378,7 +395,7 @@ export function createStorage(backend: StorageLike) {
           if (collision && rewind && reason === 'edit') {
             // An empty Undo writes nothing. Try the guarded clock update
             // before a waiting win can read this position.
-            return commit(save, 'clock', accepted);
+            return commit(save, 'clock', { accepted, time });
           }
           return collision;
         }

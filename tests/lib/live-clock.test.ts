@@ -83,3 +83,49 @@ it('keeps the local time when the browser denies listing locks', async () => {
   expect(clock.elapsed(0)).toBe(20000);
   clock.close();
 });
+
+it.each([
+  { id: 'matching', label: 'tagged' },
+  { id: null, label: 'untagged' }
+])('adopts an earlier start only after reading the matching $label daily', async ({ id }) => {
+  const prior = liveClock(slot('prior'), daily, -86400000, true)!;
+  await prior.ready;
+  const peer = liveClock(slot(id), daily, 0, true)!;
+  await peer.ready;
+  const pending = slot();
+  const active = liveClock(pending, daily, 30000, false)!;
+  await active.ready;
+  expect(active.elapsed(0)).toBe(5000);
+  const time = active.timeAtInput()!;
+  vi.mocked(Date.now).mockReturnValue(45000);
+  pending.session = id;
+  expect(active.observe(daily)).toBe(true);
+  expect(active.elapsed(0)).toBe(45000);
+  expect(active.timeAtInput()).toBeUndefined();
+  expect(time(id)).toBe(35000);
+  expect(time('different')).toBe(0);
+});
+
+it('ignores a saved start if a previously unreadable slot contains a different session', async () => {
+  const prior = liveClock(slot('prior'), daily, -86400000, true)!;
+  await prior.ready;
+  const pending = slot();
+  const active = liveClock(pending, daily, 30000, false)!;
+  await active.ready;
+  pending.session = 'current';
+  expect(active.observe(daily)).toBe(true);
+  expect(active.elapsed(0)).toBe(5000);
+});
+
+it('stops sharing a departing timer but still retires its pending save on deletion', async () => {
+  const prior = slot();
+  const active = liveClock(prior, daily, 0, false)!;
+  await active.ready;
+  active.depart();
+  const advertised = async () => (await navigator.locks.query()).held?.some(lock =>
+    lock.name?.startsWith('ml:playing:') && lock.name.includes(key));
+  await vi.waitFor(async () => expect(await advertised()).toBe(false));
+  retireUnsaved(key);
+  await vi.waitFor(() => expect(prior.retire).toHaveBeenCalledOnce());
+  active.close();
+});

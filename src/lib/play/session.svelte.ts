@@ -93,7 +93,12 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     if (playing && reason !== 'new') {
       next.elapsedMs = playing.elapsed(next.elapsedMs);
     }
-    if (reason === 'leave') leaveClock();
+    const time = playing?.timeAtInput();
+    if (reason === 'leave') {
+      clock = undefined;
+      playing?.depart();
+      return active.slot?.persist(next, reason, undefined, time).finally(playing?.close);
+    }
     if (!next.solved && reason === 'edit') solved = false;
     let accepted: number | undefined;
     const collision = await active.slot?.persist(next, reason, ms => {
@@ -104,7 +109,7 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
         store.elapsedMs = ms;
         leaveClock();
       }
-    });
+    }, time);
     if (revision === current && reason === 'edit') showEdit(next, accepted, collision);
     return collision;
   }
