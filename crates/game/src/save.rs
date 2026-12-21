@@ -178,12 +178,15 @@ impl Follow {
 pub struct Write {
     pub save: Save,
     pub count: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub existing: bool,
 }
 
 #[derive(Deserialize, Debug, Copy, Clone, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Reason {
     New,
+    Join,
     Edit,
     RetryWin,
     Leave,
@@ -227,7 +230,11 @@ impl Checkpoint {
             }
             save.progress.check(save.puzzle, &save.instance)?;
             save.elapsed_ms = next.elapsed_ms;
-            return Some(Write { save, count: false });
+            return Some(Write {
+                save,
+                count: false,
+                existing: false,
+            });
         }
         // A clock correction can wait behind a second edit that this tab
         // has already received. Never copy the first edit back over it.
@@ -242,7 +249,7 @@ impl Checkpoint {
         match (&seen, &stored) {
             // Seeing a peer's save ends the first-write window, even
             // when the player kept working without loading the solution.
-            (None, None) if !had_save => {}
+            (None, None) if !had_save && reason != Reason::Join => {}
             (Some(prior), Some(latest)) if prior.same_play(latest) => {
                 if reason != Reason::New {
                     if !latest.same_board(&next) {
@@ -265,16 +272,24 @@ impl Checkpoint {
         let recorded = reason != Reason::New && seen.is_some_and(|s| s.recorded);
         let count = next.solved && !recorded;
         next.recorded = recorded || count;
+        // A retry can find the initial position already saved by another
+        // tab. Accept that match as the guard for later edits and departure.
+        // A longer clock or a pending move still needs a write.
+        let existing = reason == Reason::Join && stored.as_ref() == Some(&next);
         // A restart can reproduce the exact bytes of the old game. Return
         // an accepted checkpoint so the editor can finish replacing it.
-        if reason != Reason::New
+        if !matches!(reason, Reason::New | Reason::Join)
             && stored.as_ref().is_some_and(|latest| {
                 next == *latest || (reason == Reason::Edit && next.same_play(latest))
             })
         {
             return None;
         }
-        Some(Write { save: next, count })
+        Some(Write {
+            save: next,
+            count,
+            existing,
+        })
     }
 }
 
@@ -388,6 +403,29 @@ mod tests {
         moved.hints_used += 1;
         assert!(write(&start, &moved, start.clone(), Reason::New).is_none());
         assert!(write(&start, &moved, moved.clone(), Reason::New).is_none());
+    }
+
+    #[test]
+    fn joining_a_first_save_accepts_a_match_and_rechecks_later_changes() {
+        let initial = game();
+        let mut later = initial.clone();
+        later.elapsed_ms = 30000;
+        let join = |stored: &Save, next: Save| write(&initial, stored, next, Reason::Join);
+        let matched = join(&later, initial.clone()).unwrap();
+        assert!(matched.existing && !matched.count);
+        assert_eq!(matched.save, later);
+        let correction = join(&initial, later.clone()).unwrap();
+        assert!(!correction.existing && !correction.count);
+        assert_eq!(correction.save, later);
+        let mut moved = initial.clone();
+        moved.hints_used += 1;
+        let edit = join(&later, moved.clone()).unwrap();
+        assert!(!edit.existing && !edit.count);
+        assert_eq!(edit.save.elapsed_ms, later.elapsed_ms);
+        assert_eq!(edit.save.hints_used, moved.hints_used);
+        assert!(join(&moved, moved.clone()).is_none());
+        later.recorded = true;
+        assert!(join(&later, initial.clone()).is_none());
     }
 
     #[test]

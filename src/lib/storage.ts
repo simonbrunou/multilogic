@@ -52,7 +52,7 @@ export type RejectedEdit = { attempted: Snapshot; stored: Snapshot };
 export type Board = { type: PuzzleType; instance: string; solution: string };
 type Reason = 'new' | 'edit' | 'leave';
 type Accepted = (elapsedMs: number) => void;
-interface Write { save: Snapshot; count: boolean }
+interface Write { save: Snapshot; count: boolean; existing?: boolean }
 interface Unwritten {
   before: Snapshot | null;
   initial?: Snapshot;
@@ -119,6 +119,7 @@ export function createStorage(backend: StorageLike) {
     let pendingTime = 0;
     const pending = new Map<number, () => Snapshot | null>();
     let unwritten: Unwritten | undefined;
+    let rejectedOnHide: Snapshot | undefined;
     let sharedWin: Snapshot | undefined;
     const scores: { difficulty: string; elapsedMs: number }[] = [];
 
@@ -166,8 +167,8 @@ export function createStorage(backend: StorageLike) {
       // Ask Rust to check an edit against the initial position in that case.
       const joining = stored && retrying?.initial;
       const before = joining ?? (retrying ? retrying.before : seen);
-      const action = joining ? 'edit' : reason;
-      const retryWin = action === 'edit' && retrying?.next.solved && next.solved;
+      const action = joining ? 'join' : reason;
+      const retryWin = (joining || reason === 'edit') && retrying?.next.solved && next.solved;
       // A denied read can only produce a pending local position. Keep it
       // even if an event announced another tab's first save. A retry must
       // read the slot and check the original position before writing.
@@ -185,7 +186,7 @@ export function createStorage(backend: StorageLike) {
         if (state === 'replacing') state = 'rejected';
         return stored ?? null;
       }
-      if (stored === undefined || !saveGame(slot, change.save)) {
+      if (stored === undefined || (!change.existing && !saveGame(slot, change.save))) {
         if (reason === 'new' || reason === 'edit') {
           const guard = retrying ?? { before: seen, initial: reason === 'new' && !seen ? next : undefined };
           unwritten = { ...guard, next: change.save, reason };
@@ -203,17 +204,21 @@ export function createStorage(backend: StorageLike) {
       unwritten = undefined;
       // Recheck the position this tab originally saw. A rejected edit must
       // never become eligible just because the editor followed another tab.
-      commit(failed.next, failed.reason, () => {
+      const collision = commit(failed.next, failed.reason, () => {
         if (failed.afterWin) commit(failed.afterWin, 'edit');
       }, failed);
+      if (collision) return pendingPosition(failed);
     }
 
     function flushFailed() {
       // A queued edit has its own pagehide handler and may undo this one.
-      if (applied === issued) retry();
+      // On a cached return, compare the rejected position still on screen
+      // with a fresh read. Never retry that position as a new edit.
+      if (applied === issued) rejectedOnHide = retry() ?? rejectedOnHide;
     }
 
     function saveInput(next: Snapshot, reason: Reason, accepted?: Accepted) {
+      rejectedOnHide = undefined;
       let replaced: Unwritten | undefined;
       if (unwritten && reason === 'edit') {
         // The latest edit replaces every earlier move except a first win.
@@ -257,6 +262,17 @@ export function createStorage(backend: StorageLike) {
       void writeBeforeExit(backend, key, () => commit(correction, 'clock'));
     }
 
+    // Compare Undo with the result on screen. The original position remains
+    // the write guard even if the first save never succeeded.
+    function comparePosition(saved: Snapshot, editor?: Snapshot, rejected?: Snapshot) {
+      return call<'progress' | 'clock' | 'win' | null>('follow', {
+        seen: sharedWin ?? seen ?? unwritten?.initial ?? null,
+        saved,
+        rejected: rejected ?? rejectedOnHide,
+        pending: editor ?? sharedWin
+      });
+    }
+
     return {
       key,
       correctClock,
@@ -292,12 +308,8 @@ export function createStorage(backend: StorageLike) {
         const editor = pendingPosition(unwritten);
         const localWin = editor?.solved ? editor : undefined;
         if (!saved || state === 'replacing' || state === 'rejected') return localWin;
-        // Compare Undo with the result on screen. The original position
-        // remains the write guard even if the first save never succeeded.
-        const update = call<'progress' | 'clock' | 'win' | null>('follow', {
-          seen: sharedWin ?? seen ?? unwritten?.initial ?? null, saved, rejected: rejected?.attempted,
-          pending: editor ?? sharedWin
-        });
+        const update = comparePosition(saved, editor, rejected?.attempted);
+        rejectedOnHide = undefined;
         if (!update) return localWin;
         // Share the counted result without letting a stale tab edit the win.
         if (update === 'win') {

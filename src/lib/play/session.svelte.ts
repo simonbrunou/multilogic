@@ -34,11 +34,18 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     clock = undefined;
   }
 
+  function startClock(slot: Slot, current: Board, resumed: boolean) {
+    const saved = slot.saved;
+    const link = active?.link;
+    // A freshly saved daily can already be in play in a tab whose first
+    // write failed. A new free game starts its own clock.
+    const position = resumed && saved ? saved : store.snapshot(current, link ? 'daily' : difficulty);
+    return liveClock(slot.key, position, store.startedAt, resumed || !!(link && saved));
+  }
+
   async function showBoard(slot: Slot | undefined, resumed: boolean) {
     if (slot && !slot.pruned && board) {
-      // A new game needs its clock even when storage rejected its first save.
-      const position = resumed && slot.saved ? slot.saved : store.snapshot(board, active?.link ? 'daily' : difficulty);
-      const joining = liveClock(slot.key, position, store.startedAt, resumed);
+      const joining = startClock(slot, board, resumed);
       clock = joining;
       if (joining) {
         loading = true;
@@ -108,9 +115,9 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     if (loading || error || !board) return;
     try {
       const win = active?.slot?.follow(save => {
-        // A rejected finish stopped the display while the save was waiting.
-        // Include that time before restore starts the clock at the new position.
-        if ((rejected || active?.slot?.pendingWin) && !save.recorded) resumePlay();
+        // A competing edit can cancel a finish even while the document is
+        // cached. Include the wait before restarting at the new position.
+        if (!save.recorded) resumePlay();
         const elapsedMs = save.recorded ? save.elapsedMs : Math.max(save.elapsedMs, store.elapsedNow());
         store.restore({ ...save, elapsedMs });
         if (save.recorded) {
@@ -202,6 +209,14 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
       }
       follow();
     };
+    const onReturn = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      // The pagehide retry can count a win, including one followed by
+      // Undo. Close the clock before it can publish its start again.
+      if (slot?.saved?.recorded) leaveClock();
+      follow();
+    };
+    window.addEventListener('pageshow', onReturn);
     window.addEventListener('storage', sync);
     error = false;
     store.onEdit = () => { void persist('edit'); };
@@ -212,6 +227,7 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     if (slot?.saved && resume(slot.saved)) void showBoard(slot, true);
     else void newGame(link ? 'medium' : 'easy');
     return () => {
+      window.removeEventListener('pageshow', onReturn);
       request?.abort();
       store.stopTimer();
       store.onEdit = undefined;

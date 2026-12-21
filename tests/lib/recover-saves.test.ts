@@ -171,6 +171,66 @@ it.each(['unchanged', 'later clock', 'peer note', 'replacement', 'counted Undo']
   }
 );
 
+for (const insertion of ['same position', 'later clock', 'denied read']) {
+  it.each(['leave', 'return'])('keeps the first shared position on %s after a failed start and a ' + insertion, async action => {
+    const page = new EventTarget();
+    vi.stubGlobal('window', page);
+    const { storage, full, unreadable, backend } = setup();
+    storage.clearGame(slot);
+    const local = storage.open(slot, 'sudoku', true);
+    const initial = { ...start, notes: [], cells: Array.from(start.instance, Number), elapsedMs: 0, hintsUsed: 0 };
+    full.add(key);
+    await local.persist(initial, 'new');
+    full.clear();
+    expect(storage.loadGame(slot)).toBeNull();
+
+    const saved = { ...initial, elapsedMs: insertion === 'later clock' ? 10000 : 0 };
+    storage.saveGame(slot, saved);
+    const event = { key, storageArea: backend, newValue: backend.getItem(key), oldValue: null };
+    if (insertion === 'denied read') unreadable.add(key);
+    expect(local.changed(event as StorageEvent)).toBe(true);
+    const restore = vi.fn();
+    local.follow(restore);
+    unreadable.clear();
+    expect(restore).not.toHaveBeenCalled();
+
+    if (action === 'leave') {
+      await local.persist({ ...initial, elapsedMs: 30000 }, 'leave');
+      expect(storage.loadGame(slot)).toEqual({ ...saved, elapsedMs: 30000 });
+    } else {
+      const write = vi.spyOn(backend, 'setItem');
+      page.dispatchEvent(new Event('pagehide'));
+      expect(write).not.toHaveBeenCalled();
+      page.dispatchEvent(new Event('pageshow'));
+      const played = { ...initial, elapsedMs: 35000, cells: [8, ...initial.cells.slice(1)] };
+      expect(await local.persist(played, 'edit')).toBeNull();
+      expect(storage.loadGame(slot)).toEqual(played);
+    }
+    expect(storage.getStats('sudoku', 'daily').solved).toBe(0);
+  });
+}
+
+it('checks for a peer note again after returning to a matching initial save', async () => {
+  const page = new EventTarget();
+  vi.stubGlobal('window', page);
+  const { storage, full } = setup();
+  storage.clearGame(slot);
+  const local = storage.open(slot, 'sudoku', true);
+  full.add(key);
+  await local.persist(move, 'new');
+  full.clear();
+  storage.saveGame(slot, move);
+  page.dispatchEvent(new Event('pagehide'));
+  storage.saveGame(slot, start);
+  page.dispatchEvent(new Event('pageshow'));
+  expect(await local.persist(win, 'edit')).toEqual(start);
+  expect(storage.loadGame(slot)).toEqual(start);
+  expect(storage.getStats('sudoku', 'daily').solved).toBe(0);
+  const restore = vi.fn();
+  local.follow(restore);
+  expect(restore).toHaveBeenCalledExactlyOnceWith(start);
+});
+
 it('keeps unsaved notes when the first peer save only advances the clock', async () => {
   const { storage, full } = setup();
   storage.clearGame(slot);

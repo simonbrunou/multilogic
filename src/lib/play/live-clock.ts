@@ -2,7 +2,7 @@ import type { Snapshot } from '../storage';
 
 // A returning tab can win before another page receives a storage event.
 // Keep the earliest active start available for the same unfinished game.
-export function liveClock(slot: string, save: Snapshot, start: number, resumed: boolean) {
+export function liveClock(slot: string, save: Snapshot, start: number, checkPeers: boolean) {
   if (save.solved || save.recorded) return;
   const prefix = 'ml:playing:' + JSON.stringify([slot, save.difficulty, save.instance]) + ':';
   let release: (() => void) | undefined;
@@ -33,7 +33,7 @@ export function liveClock(slot: string, save: Snapshot, start: number, resumed: 
   async function join() {
     if (release) return;
     publish();
-    if (!resumed || !release) return;
+    if (!checkPeers || !release) return;
     try {
       const held = (await navigator.locks.query()).held ?? [];
       let earliest = start;
