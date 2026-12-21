@@ -75,6 +75,11 @@ enum Request {
     TectonicStep(tectonic::Instance, techniques::Position, usize),
     TectonicTrace(tectonic::Instance),
     GrecoSquare(usize, Rng),
+    GrecoPlay(
+        grecolatin::Instance,
+        Option<play::History<play::greco::Cell>>,
+        play::greco::Action,
+    ),
     GrecoCandidates(grecolatin::Instance),
     GrecoResidual(grecolatin::Instance),
     GrecoHint(grecolatin::Instance, Vec<i16>),
@@ -171,6 +176,7 @@ pub fn dispatch(json: &[u8]) -> Result<String, String> {
         }
         Request::TectonicTrace(p) => encode(tectonic::Layout::new(&p).trace(&p.givens)),
         Request::GrecoSquare(n, mut rng) => encode((grecolatin::square(n, &mut rng), rng)),
+        Request::GrecoPlay(p, prior, action) => encode(play::greco::apply(&p, prior, action)?),
         Request::GrecoCandidates(p) => encode(p.candidates()),
         Request::GrecoResidual(p) => encode(p.residual()),
         Request::GrecoHint(p, cells) => encode(p.merge(&cells).suggest()),

@@ -1,163 +1,100 @@
-import { encodePair, validateGrid } from '../../engine/puzzles/grecolatin/rules';
-import type { ValidationResult } from '../../engine/puzzles/grecolatin/rules';
-import { hintCell } from '../../engine/puzzles/grecolatin/hint';
+import { call } from '#game';
+import { toValidation, validateGrid, type ValidationResult, type WireValidation } from '../../engine/puzzles/grecolatin/rules';
 import type { GrecoLatinInstance } from '../../engine/puzzles/grecolatin/types';
 
+type Action =
+  | { kind: 'start' | 'undo' | 'hint' }
+  | { kind: 'restore'; digits: number[]; letters: number[] }
+  | { kind: 'clear'; index: number }
+  | { kind: 'digit' | 'letter'; index: number; value: number };
+
+interface View {
+  history: { cells: [number | null, number | null][] };
+  cells: number[];
+  result: WireValidation;
+  canUndo: boolean;
+  hint: number | null;
+}
+
 export class GrecoStore {
-	n = $state(5);
-	digitClues = $state<(number | null)[]>([]);
-	letterClues = $state<(number | null)[]>([]);
-	// Digit and letter are tracked independently so a player can place just one dimension
-	// while thinking. -1 = empty, 0..n-1 = a placed value.
-	digits = $state<number[]>([]);
-	letters = $state<number[]>([]);
-	selected = $state<number | null>(null);
-	elapsedMs = $state(0);
-	hintsUsed = $state(0);
+  private board = $state.raw<GrecoLatinInstance>({ n: 5, digitClues: [], letterClues: [] });
+  private view = $state.raw<View | null>(null);
+  selected = $state<number | null>(null);
+  elapsedMs = $state(0);
+  hintsUsed = $state(0);
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private startedAt = 0;
 
-	private timer: ReturnType<typeof setInterval> | null = null;
-	private startedAt = 0;
-	// Undo history: a snapshot of both dimensions taken before each edit.
-	private undoStack = $state<{ digits: number[]; letters: number[] }[]>([]);
+  get n(): number { return this.board.n; }
+  get digitClues(): (number | null)[] { return this.board.digitClues; }
+  get letterClues(): (number | null)[] { return this.board.letterClues; }
+  get canUndo(): boolean { return this.view?.canUndo ?? false; }
+  get cells(): number[] { return this.view?.cells ?? []; }
 
-	get canUndo(): boolean {
-		return this.undoStack.length > 0;
-	}
+  // Version 3 saves and the board use -1 for each missing symbol.
+  digits = $derived(this.view?.history.cells.map(([digit]) => digit ?? -1) ?? []);
+  letters = $derived(this.view?.history.cells.map(([, letter]) => letter ?? -1) ?? []);
 
-	private pushUndo(): void {
-		this.undoStack.push({ digits: [...this.digits], letters: [...this.letters] });
-		if (this.undoStack.length > 100) this.undoStack.shift();
-	}
+  get result(): ValidationResult {
+    const result = this.view?.result;
+    return result ? toValidation(result) : validateGrid(this.n, []);
+  }
 
-	undo(): void {
-		const prev = this.undoStack.pop();
-		if (!prev) return;
-		this.digits = prev.digits;
-		this.letters = prev.letters;
-	}
+  private apply(action: Action): void {
+    const prior = action.kind === 'start' ? null : this.view?.history;
+    this.view = call<View>('grecoPlay', [this.board, prior, action]);
+  }
 
-	isDigitGiven(i: number): boolean {
-		return this.digitClues[i] !== null && this.digitClues[i] !== undefined;
-	}
+  load(n: number, digitClues: (number | null)[], letterClues: (number | null)[]): void {
+    this.board = { n, digitClues: [...digitClues], letterClues: [...letterClues] };
+    this.apply({ kind: 'start' });
+    this.selected = null;
+    this.elapsedMs = 0;
+    this.hintsUsed = 0;
+    this.startTimer();
+  }
 
-	isLetterGiven(i: number): boolean {
-		return this.letterClues[i] !== null && this.letterClues[i] !== undefined;
-	}
+  restoreState(digits: number[], letters: number[], elapsedMs: number): void {
+    this.apply({ kind: 'restore', digits, letters });
+    this.elapsedMs = elapsedMs;
+    this.startTimer();
+  }
 
-	isFullyGiven(i: number): boolean {
-		return this.isDigitGiven(i) && this.isLetterGiven(i);
-	}
+  isDigitGiven(i: number): boolean { return this.digitClues[i] != null; }
+  isLetterGiven(i: number): boolean { return this.letterClues[i] != null; }
+  isFullyGiven(i: number): boolean { return this.isDigitGiven(i) && this.isLetterGiven(i); }
+  select(i: number): void { if (!this.isFullyGiven(i)) this.selected = i; }
 
-	/** Encoded grid for the rules engine: a cell counts only when BOTH dimensions are placed. */
-	get cells(): number[] {
-		return this.digits.map((d, i) =>
-			d >= 0 && this.letters[i] >= 0 ? encodePair(d, this.letters[i], this.n) : 0,
-		);
-	}
+  setDigit(value: number): void {
+    if (this.selected !== null) this.apply({ kind: 'digit', index: this.selected, value });
+  }
 
-	get result(): ValidationResult {
-		return validateGrid(this.n, this.cells);
-	}
+  setLetter(value: number): void {
+    if (this.selected !== null) this.apply({ kind: 'letter', index: this.selected, value });
+  }
 
-	load(n: number, digitClues: (number | null)[], letterClues: (number | null)[]): void {
-		this.n = n;
-		this.digitClues = [...digitClues];
-		this.letterClues = [...letterClues];
-		this.digits = digitClues.map((a) => (a !== null ? a : -1));
-		this.letters = letterClues.map((b) => (b !== null ? b : -1));
-		this.selected = null;
-		this.elapsedMs = 0;
-		this.hintsUsed = 0;
-		this.undoStack = [];
-		this.startTimer();
-	}
+  clear(): void {
+    if (this.selected !== null) this.apply({ kind: 'clear', index: this.selected });
+  }
 
-	/** Resume a saved board: caller has already `load()`ed the clues; restore placements + clock. */
-	restoreState(digits: number[], letters: number[], elapsedMs: number): void {
-		this.digits = [...digits];
-		this.letters = [...letters];
-		this.elapsedMs = elapsedMs;
-		this.undoStack = [];
-		this.startTimer();
-	}
+  undo(): void { this.apply({ kind: 'undo' }); }
 
-	select(i: number): void {
-		if (!this.isFullyGiven(i)) {
-			this.selected = i;
-		}
-	}
+  hint(): void {
+    this.apply({ kind: 'hint' });
+    const index = this.view?.hint;
+    if (index != null) {
+      this.selected = index;
+      this.hintsUsed += 1;
+    }
+  }
 
-	/** Set the digit of the selected cell; tapping the same digit again clears it. */
-	setDigit(d: number): void {
-		const i = this.selected;
-		if (i === null || this.isDigitGiven(i)) return;
-		this.pushUndo();
-		const next = [...this.digits];
-		next[i] = next[i] === d ? -1 : d;
-		this.digits = next;
-	}
+  private startTimer(): void {
+    this.stopTimer();
+    this.startedAt = Date.now() - this.elapsedMs;
+    this.timer = setInterval(() => { this.elapsedMs = Date.now() - this.startedAt; }, 250);
+  }
 
-	/** Set the letter of the selected cell; tapping the same letter again clears it. */
-	setLetter(l: number): void {
-		const i = this.selected;
-		if (i === null || this.isLetterGiven(i)) return;
-		this.pushUndo();
-		const next = [...this.letters];
-		next[i] = next[i] === l ? -1 : l;
-		this.letters = next;
-	}
-
-	clear(): void {
-		const i = this.selected;
-		if (i === null) return;
-		const willClear =
-			(!this.isDigitGiven(i) && this.digits[i] !== -1) ||
-			(!this.isLetterGiven(i) && this.letters[i] !== -1);
-		if (willClear) this.pushUndo();
-		if (!this.isDigitGiven(i)) {
-			const nd = [...this.digits];
-			nd[i] = -1;
-			this.digits = nd;
-		}
-		if (!this.isLetterGiven(i)) {
-			const nl = [...this.letters];
-			nl[i] = -1;
-			this.letters = nl;
-		}
-	}
-
-	hint(): void {
-		const inst: GrecoLatinInstance = { n: this.n, digitClues: this.digitClues, letterClues: this.letterClues };
-		const result = hintCell(inst, this.cells);
-		if (!result) return;
-		this.pushUndo();
-		const { index, a, b } = result;
-		if (a !== null) {
-			const nd = [...this.digits];
-			nd[index] = a;
-			this.digits = nd;
-		}
-		if (b !== null) {
-			const nl = [...this.letters];
-			nl[index] = b;
-			this.letters = nl;
-		}
-		this.selected = index;
-		this.hintsUsed += 1;
-	}
-
-	private startTimer(): void {
-		this.stopTimer();
-		this.startedAt = Date.now() - this.elapsedMs;
-		this.timer = setInterval(() => {
-			this.elapsedMs = Date.now() - this.startedAt;
-		}, 250);
-	}
-
-	stopTimer(): void {
-		if (this.timer) {
-			clearInterval(this.timer);
-			this.timer = null;
-		}
-	}
+  stopTimer(): void {
+    if (this.timer) { clearInterval(this.timer); this.timer = null; }
+  }
 }

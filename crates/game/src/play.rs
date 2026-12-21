@@ -1,6 +1,7 @@
 //! Synchronous game transitions. The browser keeps an opaque serialized
 //! history between calls. It saves only the current cells and pencil marks.
 mod conflicts;
+pub mod greco;
 mod history;
 mod zeros;
 

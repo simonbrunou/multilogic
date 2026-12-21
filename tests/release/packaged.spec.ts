@@ -138,3 +138,26 @@ test('opens every daily deep link offline after first installation', async ({ pa
     expect(save.data.instance).toBe(row.instance);
   }
 });
+
+test('each Greco-Latin hint fills a missing digit or letter and can be undone', async ({ page }) => {
+  const row = dailies.find(daily => daily.type === 'grecolatin')!;
+  const key = 'ml:game:' + row.slot;
+  const read = () => page.evaluate(k => JSON.parse(localStorage.getItem(k)!).data as SavedGreco, key);
+  const symbols = (save: SavedGreco) => [...save.digits, ...save.letters];
+  let previous: SavedGreco = (await openDaily(page, row)).data;
+  for (let count = 1; count <= 3; count++) {
+    await page.locator('.hint-btn').click();
+    await expect.poll(async () => (await read()).hintsUsed).toBe(count);
+    const current = await read();
+    const before = symbols(previous);
+    const after = symbols(current);
+    expect(after).not.toEqual(before);
+    for (const [i, symbol] of before.entries()) {
+      if (symbol >= 0) expect(after[i]).toBe(symbol);
+    }
+    previous = current;
+  }
+  await page.locator('.undo-btn').click();
+  await expect.poll(async () => symbols(await read())).not.toEqual(symbols(previous));
+  expect((await read()).hintsUsed).toBe(3);
+});

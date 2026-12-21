@@ -19,10 +19,15 @@ export interface ValidationResult {
   conflicts: Set<number>;
 }
 
+export type WireValidation = Omit<ValidationResult, 'conflicts'> & { conflicts: number[] };
+
+export function toValidation(result: WireValidation): ValidationResult {
+  return { ...result, conflicts: new Set(result.conflicts) };
+}
+
 /** Validate a (possibly partial) grid: rows & cols Latin in both projections + globally distinct pairs. */
 export function validateGrid(n: number, cells: number[]): ValidationResult {
-  const result = call<Omit<ValidationResult, 'conflicts'> & { conflicts: number[] }>('grecoValidate', [n, cells]);
-  return { ...result, conflicts: new Set(result.conflicts) };
+  return toValidation(call('grecoValidate', [n, cells]));
 }
 
 export function serializeInstance(inst: GrecoLatinInstance): string { return JSON.stringify(inst); }
