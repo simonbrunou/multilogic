@@ -16,7 +16,7 @@ exercise=time
 scratch=$(mktemp -d /var/tmp/session.XXXXXX) &&
 git archive --output="$scratch/export.tar" HEAD -- . \
   ':(exclude)benchmarks' ':(exclude)docs/agents/evaluation.md' \
-  ':(exclude)docs/superpowers' ':(exclude).claude' \
+  ':(exclude)docs/superpowers' ':(exclude).claude' ':(exclude).mcp.json' \
   ':(exclude).vitest-attachments' ':(exclude)TOOLING_AUDIT.md' &&
 mkdir "$scratch/seed" &&
 tar -xf "$scratch/export.tar" -C "$scratch/seed" &&
