@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium, type Browser } from '@playwright/test';
-import type { GenerateRequest, WorkerResponse } from '../src/worker/protocol';
+import type { GenerateRequest, WorkerResponse } from '../../src/worker/protocol';
 
 interface Row {
   type: GenerateRequest['puzzle'];

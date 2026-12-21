@@ -10,7 +10,6 @@
 		"vite.config.ts",
 		"vitest.config.ts",
 		"playwright.config.ts",
-		"benchmarks/workers.ts",
 		"tests",
 		"e2e"
 	],

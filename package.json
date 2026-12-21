@@ -24,7 +24,7 @@
 		"pregen": "bun run scripts/pregen.ts",
 		"wasm": "sh scripts/wasm.sh",
 		"replay": "bun run scripts/replay.ts",
-		"bench:workers": "node benchmarks/workers.ts",
+		"bench:workers": "node tests/release/measure-workers.ts",
 		"test:release": "playwright test --config tests/release/playwright.config.ts",
 		"test:upgrade": "playwright test --config tests/updates/playwright.config.ts",
 		"check:rust": "cargo fmt --all --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked",
