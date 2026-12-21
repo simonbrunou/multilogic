@@ -17,9 +17,13 @@
   const difficulty = $derived(session.difficulty);
   let main: HTMLElement;
 
-  async function newGame(band: Difficulty) {
+  async function newGame(band: Difficulty, event: MouseEvent) {
     const type = puzzleType;
+    // Keyboard activation has no click count. Focusing a difficulty after
+    // a tap would scroll the new board off a short screen.
+    const restoreFocus = event.detail === 0;
     await session.newGame(band);
+    if (!restoreFocus && !session.error) return;
     await tick();
     // Generating a board replaces the difficulty buttons. Leave focus alone
     // if the player moved to another control while waiting.
@@ -40,8 +44,8 @@
   // Difficulty awaiting confirmation before we discard an in-progress board.
   let confirmDiff = $state<Difficulty | null>(null);
 
-  function requestNewGame(d: Difficulty) {
-    if (solved || !hasProgress) newGame(d);
+  function requestNewGame(d: Difficulty, event: MouseEvent) {
+    if (solved || !hasProgress) newGame(d, event);
     else confirmDiff = d;
   }
 
@@ -105,13 +109,13 @@
       <p>{t('play.generating')}</p>
     {:else if session.error}
       <p role="alert">{t('play.genFailed')}</p>
-      <button class="btn retry" onclick={() => newGame(session.difficulty)}>{t('play.retry')}</button>
+      <button class="btn retry" onclick={e => newGame(session.difficulty, e)}>{t('play.retry')}</button>
     {:else if store.game}
       {#if solved}
         <SolvedBanner
           timeMs={store.elapsedMs}
           hints={store.hintsUsed}
-          onnewgame={() => newGame(difficulty)}
+          onnewgame={e => newGame(difficulty, e)}
         />
       {/if}
       <NumberBoard
@@ -139,10 +143,10 @@
             <button class="btn" onclick={closeConfirm}>{t('play.cancel')}</button>
             <button
               class="btn btn-primary"
-              onclick={() => {
+              onclick={e => {
                 const d = confirmDiff;
                 confirmDiff = null;
-                if (d) newGame(d);
+                if (d) newGame(d, e);
               }}>{t('play.confirmNewStart')}</button
             >
           </div>
@@ -151,7 +155,7 @@
 
       <div class="diffs">
         {#each ['easy', 'medium', 'hard', 'expert'] as d (d)}
-          <button class={['btn', { 'is-active': difficulty === d }]} onclick={() => requestNewGame(d as Difficulty)}>{difficultyLabel(d)}</button>
+          <button class={['btn', { 'is-active': difficulty === d }]} onclick={e => requestNewGame(d as Difficulty, e)}>{difficultyLabel(d)}</button>
         {/each}
       </div>
     {/if}

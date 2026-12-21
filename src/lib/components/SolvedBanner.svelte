@@ -10,7 +10,7 @@
   }: {
     timeMs: number;
     hints?: number | null;
-    onnewgame?: (() => void) | null;
+    onnewgame?: ((event: MouseEvent) => void) | null;
     onshare?: (() => void | Promise<void>) | null;
   } = $props();
 

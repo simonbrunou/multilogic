@@ -281,6 +281,37 @@ test('Cancel and Start return keyboard focus to the chosen difficulty', async ({
   await expect(medium).toBeFocused();
 });
 
+test.describe('French Sudoku on a narrow touch screen', () => {
+  test.use({ hasTouch: true, viewport: { width: 320, height: 640 } });
+
+  for (const action of ['Start', 'New game', 'a difficulty without progress']) {
+    test('tapping ' + action + ' keeps the whole new board in view', async ({ page }) => {
+      const slot = 'play:sudoku';
+      await page.clock.setFixedTime(new Date(date + 'T14:00:00Z'));
+      await page.addInitScript(() => {
+        localStorage.setItem('ml:lang', 'fr');
+        Math.random = () => 0.49282174;
+      });
+      if (action !== 'a difficulty without progress') await nearlyFinished(page, slot, 'expert');
+      await page.goto('/play/sudoku');
+      const grid = page.getByRole('grid');
+      await expect(grid).toBeVisible();
+      await expect(page.locator('html')).toHaveAttribute('lang', 'fr');
+      const before = await board(page, slot);
+      if (action === 'New game') {
+        await page.locator('[data-cell="0"]').tap();
+        await page.keyboard.press(original.solution[0]);
+        await page.locator('.solved button').tap();
+      } else {
+        await page.locator('.diffs button').nth(action === 'Start' ? 0 : 1).tap();
+        if (action === 'Start') await page.getByRole('alertdialog').locator('.btn-primary').tap();
+      }
+      await expect.poll(async () => (await board(page, slot)).instance).not.toBe(before.instance);
+      await expect(grid).toBeInViewport({ ratio: 1 });
+    });
+  }
+});
+
 test('a new game leaves focus on a control the player chose during generation', async ({ page }) => {
   await page.addInitScript(() => {
     window.Worker = class extends Worker {
