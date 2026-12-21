@@ -110,6 +110,14 @@ pub fn column_sums(grid: &[u8], cols: usize) -> Vec<i32> {
     totals
 }
 
+pub fn combinations(n: usize, k: usize) -> Vec<Vec<usize>> {
+    let mut out = vec![];
+    choose(&(0..n).collect::<Vec<_>>(), k, &mut vec![], &mut |v| {
+        out.push(v.to_vec())
+    });
+    out
+}
+
 fn choose(
     items: &[usize],
     count: usize,

@@ -7,6 +7,51 @@ pub enum Puzzle {
     Yakuso,
 }
 
+#[derive(Deserialize, Debug, Clone)]
+#[serde(tag = "type", content = "instance", rename_all = "lowercase")]
+pub enum Instance {
+    Yakuso(crate::yakuso::Instance),
+}
+
+#[derive(Deserialize)]
+pub struct Move {
+    pub index: i32,
+    pub value: i16,
+}
+
+impl Instance {
+    pub fn solve(&self, limit: usize) -> Solved {
+        match self {
+            Self::Yakuso(p) => p.solve(limit),
+        }
+    }
+
+    pub fn hint(&self, cells: &[i16]) -> Option<Hint> {
+        match self {
+            Self::Yakuso(p) => p.hint(cells),
+        }
+    }
+
+    pub fn rate(&self) -> Band {
+        match self {
+            Self::Yakuso(p) => p.rate(),
+        }
+    }
+
+    pub fn invalid(&self, edit: Move) -> Option<String> {
+        let i = edit.index as usize;
+        let v = edit.value;
+        match self {
+            Self::Yakuso(p) => match p.clues.get(i) {
+                None => Some("index out of range".into()),
+                Some(Some(_)) => Some("cell is a given".into()),
+                _ if v < 0 || v as usize > p.rows => Some(format!("value must be 0-{}", p.rows)),
+                _ => None,
+            },
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Band {
