@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { playSession } from '#lib/play/session.svelte.js';
   import { page } from '$app/state';
   import { GameStore } from '#lib/game.svelte.js';
@@ -14,7 +15,18 @@
   const store = new GameStore();
   const session = playSession(store, () => entry ? { type: puzzleType } : null);
   const difficulty = $derived(session.difficulty);
-  const { newGame } = session;
+  let main: HTMLElement;
+
+  async function newGame(band: Difficulty) {
+    const type = puzzleType;
+    await session.newGame(band);
+    await tick();
+    // Generating a board replaces the difficulty buttons. Leave focus alone
+    // if the player moved to another control while waiting.
+    if (main?.isConnected && type === puzzleType && document.activeElement === document.body) {
+      main.querySelector<HTMLButtonElement>('.diffs .is-active, .retry')?.focus();
+    }
+  }
 
   const solved = $derived(session.solved);
 
@@ -73,7 +85,7 @@
   <title>{entry ? `${puzzleTypeLabel(puzzleType)} · ${difficultyLabel(difficulty)} — Multilogic` : 'Multilogic'}</title>
 </svelte:head>
 
-<main>
+<main bind:this={main}>
   {#if !entry}
     <p>{t('play.unknownType', { type: puzzleType })}</p>
     <a href="/">{t('nav.backPuzzles')}</a>
@@ -93,7 +105,7 @@
       <p>{t('play.generating')}</p>
     {:else if session.error}
       <p role="alert">{t('play.genFailed')}</p>
-      <button class="btn" onclick={() => session.newGame(session.difficulty)}>{t('play.retry')}</button>
+      <button class="btn retry" onclick={() => newGame(session.difficulty)}>{t('play.retry')}</button>
     {:else if store.game}
       {#if solved}
         <SolvedBanner

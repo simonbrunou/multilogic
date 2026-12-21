@@ -2,6 +2,40 @@ import { expect, test } from '@playwright/test';
 
 test.use({ serviceWorkers: 'block' });
 
+for (const focus of ['locked cell', 'playable cell', 'toolbar']) {
+  const expected = focus === 'locked cell' ? 'a replacement button' : 'the ' + focus;
+  test('a shared Yakuso edit leaves focus on ' + expected, async ({ page, context }) => {
+    const url = '/daily/yakuso#yakuso:2026-12-20';
+    await page.goto(url);
+    await page.locator('[data-cell="0"]').click();
+    const other = await context.newPage();
+    await other.goto(url);
+    const grid = other.getByRole('grid');
+    const current = grid.locator('button[aria-current="true"]');
+    const target = grid.locator(focus === 'playable cell' ? '[data-cell="6"]' : '[data-cell="1"]');
+    await target.press('Enter');
+    await expect(target).toBeFocused();
+    await expect(target).toHaveAttribute('aria-current', 'true');
+    const notes = other.getByRole('button', { name: 'Notes', exact: true });
+    if (focus === 'toolbar') await notes.focus();
+
+    await page.keyboard.press('1');
+    await expect(grid.locator('[data-cell="1"]')).toHaveCount(0);
+    await expect(grid.locator('.auto-zero')).toHaveCount(3);
+    await expect(grid.locator('button[tabindex="0"]')).toHaveCount(1);
+    if (focus === 'toolbar') {
+      await expect(notes).toBeFocused();
+      return;
+    }
+    if (focus === 'playable cell') await expect(target).toBeFocused();
+    await expect(current).toBeFocused();
+    const before = await current.getAttribute('data-cell');
+    await other.keyboard.press('ArrowRight');
+    await expect(current).not.toHaveAttribute('data-cell', before!);
+    await expect(current).toBeFocused();
+  });
+}
+
 for (const type of ['sudoku', 'tectonic', 'kakuro', 'yakuso', 'grecolatin']) {
   test(type + ' has one tab stop and moves focus with the arrow keys', async ({ page }) => {
     await page.goto('/daily/' + type + '#' + type + ':2026-12-20');

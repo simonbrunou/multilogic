@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick as afterRender } from 'svelte';
   import { MARKED_ZERO, AUTO_ZERO, type YakusoGame } from '../play/yakuso-game';
   import { t } from '#lib/i18n/index.js';
   import { cellView } from '../play/cell-view';
@@ -28,6 +29,23 @@
     i < cells.length && !game.isGiven(i) && cells[i].value !== AUTO_ZERO;
   const firstInput = $derived(cells.findIndex((_, i) => isInput(i)));
   const tabStop = $derived(selected !== null && isInput(selected) ? selected : firstInput);
+
+  let grid: HTMLElement;
+  $effect.pre(() => {
+    // Another tab can turn the focused button into a read-only zero.
+    const next = cells;
+    const active = document.activeElement;
+    if (!(active instanceof HTMLButtonElement) || !grid?.contains(active)) return;
+    if (next[Number(active.dataset.cell)]?.value !== AUTO_ZERO) return;
+    void afterRender().then(() => {
+      if (!grid?.isConnected || active.isConnected || document.activeElement !== document.body) return;
+      const stop = grid.querySelector<HTMLButtonElement>('button[tabindex="0"]');
+      if (stop) {
+        onselect(Number(stop.dataset.cell));
+        stop.focus();
+      }
+    });
+  });
   // One total per column; `null` is hidden — the player must deduce that column's sum.
   const totalCells = $derived(
     game.instance.totals.map((total) => ({
@@ -44,6 +62,7 @@
   aria-label={t('aria.grid', { label: t('puzzle.yakuso') })}
   style="grid-template-columns: repeat({cols}, minmax(0, 1fr)); width: min(92vw, {cols * 56}px);"
   {@attach gridKeyboard({ cols, total: cells.length, focusable: isInput, selected, onselect })}
+  bind:this={grid}
 >
   {#each cells as cell, i (i)}
     {#if game.isGiven(i)}

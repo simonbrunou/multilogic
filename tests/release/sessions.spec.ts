@@ -258,6 +258,68 @@ test('reverse tab stays in the difficulty dialog and Escape restores focus', asy
   expect((await board(page, slot)).difficulty).toBe('expert');
 });
 
+test('Cancel and Start return keyboard focus to the chosen difficulty', async ({ page }) => {
+  const slot = 'play:sudoku';
+  await nearlyFinished(page, slot, 'expert');
+  await page.goto('/play/sudoku');
+  const easy = page.locator('.diffs button').first();
+  const dialog = page.getByRole('alertdialog');
+  for (const start of [false, true]) {
+    await easy.press('Enter');
+    await expect(dialog).toBeFocused();
+    await page.keyboard.press('Tab');
+    if (start) await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole('grid')).toBeVisible();
+    expect((await board(page, slot)).difficulty).toBe(start ? 'easy' : 'expert');
+    await expect(easy).toBeFocused();
+  }
+  const medium = page.locator('.diffs button').nth(1);
+  await medium.press('Enter');
+  await expect.poll(async () => (await board(page, slot)).difficulty).toBe('medium');
+  await expect(medium).toBeFocused();
+});
+
+test('a new game leaves focus on a control the player chose during generation', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.Worker = class extends Worker {
+      override postMessage(message: unknown) {
+        window.addEventListener('generate', () => super.postMessage(message), { once: true });
+      }
+    };
+  });
+  await nearlyFinished(page, 'play:sudoku', 'expert');
+  await page.goto('/play/sudoku');
+  await page.locator('.diffs button').first().press('Enter');
+  await page.getByRole('alertdialog').locator('.btn-primary').press('Enter');
+  await expect(page.getByRole('grid')).toHaveCount(0);
+  const rules = page.locator('summary');
+  await rules.focus();
+  await page.evaluate(() => window.dispatchEvent(new Event('generate')));
+  await expect(page.getByRole('grid')).toBeVisible();
+  await expect(rules).toBeFocused();
+});
+
+test('a failed Start focuses Try again and a retry focuses the new difficulty', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'Worker', { value: class { constructor() { throw new Error('blocked'); } } });
+  });
+  await page.route('**/puzzles.bundle.json', route => route.fulfill({ status: 503 }), { times: 1 });
+  await nearlyFinished(page, 'play:sudoku', 'expert');
+  await page.goto('/play/sudoku');
+  const easy = page.locator('.diffs button').first();
+  await easy.press('Enter');
+  await page.getByRole('alertdialog').locator('.btn-primary').press('Enter');
+  const retry = page.getByRole('button', { name: 'Try again' });
+  await expect(retry).toBeFocused();
+  expect((await board(page, 'play:sudoku')).difficulty).toBe('expert');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('grid')).toBeVisible();
+  await expect(easy).toBeFocused();
+  expect((await board(page, 'play:sudoku')).difficulty).toBe('easy');
+});
+
 test('a blocked worker constructor uses the bundled board', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(window, 'Worker', { value: class { constructor() { throw new Error('blocked'); } } });
