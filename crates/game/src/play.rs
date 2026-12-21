@@ -95,23 +95,27 @@ impl<'a> Board<'a> {
         cells
     }
 
-    fn restore(
-        &self,
-        values: Vec<i16>,
-        notes: Vec<(usize, Vec<i16>)>,
-    ) -> Result<Vec<Cell>, String> {
+    fn check_cells(&self, values: &[i16]) -> Result<(), String> {
         if values.len() != self.initial.len() {
             return Err("invalid cell count".into());
         }
-        let mut cells = Vec::with_capacity(values.len());
-        for (i, v) in values.into_iter().enumerate() {
+        for (i, &v) in values.iter().enumerate() {
             if self.initial[i].is_some_and(|given| i16::from(given) != v)
                 || !(self.zero.minimum_saved()..=self.max_digit as i16).contains(&v)
             {
                 return Err("invalid saved cell".into());
             }
-            cells.push(Cell(v, Vec::new()));
         }
+        Ok(())
+    }
+
+    fn restore(
+        &self,
+        values: Vec<i16>,
+        notes: Vec<(usize, Vec<i16>)>,
+    ) -> Result<Vec<Cell>, String> {
+        self.check_cells(&values)?;
+        let mut cells: Vec<_> = values.into_iter().map(|v| Cell(v, Vec::new())).collect();
         for (i, digits) in notes {
             if let Some(cell) = cells.get_mut(i) {
                 cell.1.clear();
@@ -174,6 +178,10 @@ impl<'a> Board<'a> {
                     .correct(self.initial[i].is_some(), cell.0, expected)
             })
     }
+}
+
+pub(crate) fn check_saved(puzzle: &Instance, cells: &[i16]) -> Result<(), String> {
+    Board::new(puzzle)?.check_cells(cells)
 }
 
 fn fixed_numbers(givens: &[u8]) -> Vec<Option<u8>> {

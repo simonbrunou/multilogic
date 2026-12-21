@@ -40,6 +40,20 @@ fn read(value: i16, clue: Option<u8>, n: usize) -> Result<Option<u8>, String> {
     Ok(v)
 }
 
+pub(crate) fn restore(p: &Instance, digits: &[i16], letters: &[i16]) -> Result<Vec<Cell>, String> {
+    if digits.len() != p.digit_clues.len() || letters.len() != p.letter_clues.len() {
+        return Err("invalid number of digits or letters".into());
+    }
+    let mut cells = Vec::with_capacity(digits.len());
+    for i in 0..digits.len() {
+        cells.push((
+            read(digits[i], p.digit_clues[i], p.n)?,
+            read(letters[i], p.letter_clues[i], p.n)?,
+        ));
+    }
+    Ok(cells)
+}
+
 fn placed(n: usize, cells: &[Cell]) -> Instance {
     let (digit_clues, letter_clues) = cells.iter().copied().unzip();
     Instance {
@@ -67,16 +81,7 @@ fn edit(
             return Ok(None);
         }
         Action::Restore { digits, letters } => {
-            if digits.len() != next.len() || letters.len() != next.len() {
-                return Err("invalid number of digits or letters".into());
-            }
-            for (i, cell) in next.iter_mut().enumerate() {
-                *cell = (
-                    read(digits[i], p.digit_clues[i], p.n)?,
-                    read(letters[i], p.letter_clues[i], p.n)?,
-                );
-            }
-            *history = History::new(next);
+            *history = History::new(restore(p, &digits, &letters)?);
             return Ok(None);
         }
         Action::Digit { index, value }

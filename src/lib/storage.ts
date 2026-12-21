@@ -99,6 +99,7 @@ export function createStorage(backend: StorageLike) {
     let applied = 0;
     let returned = 0;
     let pendingTime = 0;
+    const pending = new Map<number, () => Snapshot | null>();
 
     function commit(next: Snapshot, reason: Reason | 'clock', accepted?: Accepted): Snapshot | null {
       const stored = latest();
@@ -157,21 +158,31 @@ export function createStorage(backend: StorageLike) {
       async persist(next: Snapshot, reason: Reason, accepted?: Accepted) {
         if (reason === 'new') pendingTime = 0;
         const edit = ++issued;
+        function apply() {
+          pending.delete(edit);
+          if (edit <= applied) return latest();
+          // Once this write runs it can no longer carry another correction.
+          applied = edit;
+          const rewind = pendingTime;
+          pendingTime = 0;
+          const save = rewind > next.elapsedMs ? { ...next, elapsedMs: rewind } : next;
+          const collision = commit(save, reason, accepted);
+          if (collision && rewind && reason === 'edit') {
+            // An empty Undo writes nothing. Try the guarded clock update
+            // before a waiting win can read this position.
+            return commit(save, 'clock', accepted);
+          }
+          return collision;
+        }
+        if (reason !== 'leave') pending.set(edit, apply);
         try {
           return await writeBeforeExit(backend, key, () => {
-            if (edit < applied) return latest();
-            // Once this write runs it can no longer carry another correction.
-            applied = edit;
-            const rewind = pendingTime;
-            pendingTime = 0;
-            const save = rewind > next.elapsedMs ? { ...next, elapsedMs: rewind } : next;
-            const collision = commit(save, reason, accepted);
-            if (collision && rewind && reason === 'edit') {
-              // An empty Undo writes nothing. Try the guarded clock update
-              // before a waiting win can read this position.
-              return commit(save, 'clock', accepted);
+            // A denied departure lock can bypass queued edits. Finish them
+            // in input order before saving only the time of departure.
+            if (reason === 'leave') {
+              for (const [id, finish] of pending) if (id < edit) finish();
             }
-            return collision;
+            return apply();
           });
         } finally {
           // Only the newest edit still owns the screen.

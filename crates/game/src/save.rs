@@ -1,5 +1,7 @@
 //! Save decisions use the latest slot and the last snapshot seen in this tab.
 //! Browser code serializes writers and applies the returned changes to storage.
+mod progress;
+
 use crate::{Band, Puzzle};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -82,17 +84,14 @@ pub enum Update {
 }
 
 impl Save {
-    /// Check the version 3 payload. The play modules validate each clue and
-    /// the size of the restored board against its deserialized instance.
     pub fn resume(mut data: Value, puzzle: Puzzle, daily: bool) -> Option<Self> {
         repair_duration(&mut data, "elapsedMs", Value::from(0));
         let save: Self = serde_json::from_value(data).ok()?;
-        let symbols = matches!(save.progress, Progress::Symbols { .. });
-        (puzzle == save.puzzle
-            && daily == (save.difficulty == Difficulty::Daily)
-            && !save.instance.is_empty()
-            && symbols == (puzzle == Puzzle::Grecolatin))
-            .then_some(save)
+        if puzzle != save.puzzle || daily != (save.difficulty == Difficulty::Daily) {
+            return None;
+        }
+        save.progress.check(puzzle, &save.instance)?;
+        Some(save)
     }
 
     fn same_board(&self, other: &Self) -> bool {
@@ -198,6 +197,26 @@ impl Checkpoint {
             mut next,
             reason,
         } = self;
+        // The last edit may still be returning, or another tab may have
+        // undone it. Leaving can extend the clock but never replay the edit.
+        if reason == Reason::Leave {
+            let prior = seen?;
+            let mut save = stored?;
+            if prior.solved
+                || prior.recorded
+                || save.solved
+                || save.recorded
+                || next.recorded
+                || !prior.same_board(&save)
+                || !next.same_board(&save)
+                || next.elapsed_ms <= save.elapsed_ms
+            {
+                return None;
+            }
+            save.progress.check(save.puzzle, &save.instance)?;
+            save.elapsed_ms = next.elapsed_ms;
+            return Some(Write { save, count: false });
+        }
         // A clock correction can wait behind a second edit that this tab
         // has already received. Never copy the first edit back over it.
         if reason == Reason::Clock && (next.solved || !stored.as_ref()?.same_play(&next)) {
@@ -252,10 +271,11 @@ mod tests {
     use serde_json::json;
 
     fn game() -> Save {
+        let solution = crate::sudoku::full_grid(&mut crate::Rng::new("save"));
         Save::resume(
             json!({
-                "type": "sudoku", "difficulty": "hard", "instance": "a",
-                "solution": "b", "cells": [0], "notes": [],
+                "type": "sudoku", "difficulty": "hard", "instance": "0".repeat(81),
+                "solution": crate::model::digits(&solution, ""), "cells": vec![0; 81], "notes": [],
                 "elapsedMs": 42, "hintsUsed": 2, "recorded": false, "solved": false
             }),
             Puzzle::Sudoku,
@@ -354,6 +374,54 @@ mod tests {
     }
 
     #[test]
+    fn leaving_only_advances_the_latest_unfinished_board() {
+        let start = game();
+        let mut edited = start.clone();
+        edited.hints_used += 1;
+        let mut leaving = start.clone();
+        leaving.elapsed_ms += 1000;
+        for solved in [false, true] {
+            leaving.solved = solved;
+            for latest in [&start, &edited] {
+                let saved = write(&start, latest, leaving.clone(), Reason::Leave).unwrap();
+                let mut expected = latest.clone();
+                expected.elapsed_ms = leaving.elapsed_ms;
+                assert_eq!(saved.save, expected);
+                assert!(!saved.count);
+            }
+        }
+        let mut blocked = edited.clone();
+        blocked.recorded = true;
+        assert!(write(&start, &blocked, leaving.clone(), Reason::Leave).is_none());
+        blocked.solved = true;
+        assert!(write(&start, &blocked, leaving.clone(), Reason::Leave).is_none());
+        blocked.recorded = false;
+        assert!(write(&start, &blocked, leaving.clone(), Reason::Leave).is_none());
+        blocked = edited.clone();
+        if let Progress::Numbers { cells, .. } = &mut blocked.progress {
+            cells.pop();
+        }
+        assert!(write(&start, &blocked, leaving.clone(), Reason::Leave).is_none());
+        blocked = edited.clone();
+        blocked.difficulty = Difficulty::Free(Band::Easy);
+        assert!(write(&start, &blocked, leaving.clone(), Reason::Leave).is_none());
+        blocked = edited.clone();
+        blocked.instance = "replacement".into();
+        assert!(write(&start, &blocked, leaving.clone(), Reason::Leave).is_none());
+        assert!(write(&start, &edited, blocked, Reason::Leave).is_none());
+        assert!(
+            Checkpoint {
+                seen: Some(start),
+                stored: None,
+                next: leaving,
+                reason: Reason::Leave
+            }
+            .decide()
+            .is_none()
+        );
+    }
+
+    #[test]
     fn closing_a_tab_keeps_undo_in_the_other_tab_and_cannot_rewind_its_timer() {
         let start = game();
         let mut later = game();
@@ -392,9 +460,13 @@ mod tests {
 
     #[test]
     fn separate_dimensions_and_requested_band_survive_a_round_trip() {
+        let instance = json!({
+            "n": 3, "digitClues": vec![Value::Null; 9], "letterClues": vec![Value::Null; 9]
+        });
         let s = json!({
-            "type": "grecolatin", "difficulty": "daily", "instance": "i",
-            "digits": [0,-1], "letters": [-1,2], "elapsedMs": 30, "hintsUsed": 1,
+            "type": "grecolatin", "difficulty": "daily", "instance": instance.to_string(),
+            "digits": [0,-1,-1,-1,-1,-1,-1,-1,-1], "letters": [-1,2,-1,-1,-1,-1,-1,-1,-1],
+            "elapsedMs": 30, "hintsUsed": 1,
             "solved": false, "recorded": false
         });
         let save = Save::resume(s.clone(), Puzzle::Grecolatin, true).unwrap();

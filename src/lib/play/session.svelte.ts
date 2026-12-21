@@ -80,7 +80,7 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     const playing = clock;
     // A previous finish may be rejected. Time this action independently.
     // If the earlier win counted, Rust keeps its recorded time.
-    if (playing && (reason === 'edit' || (reason === 'leave' && !next.solved))) {
+    if (playing && reason !== 'new') {
       next.elapsedMs = playing.elapsed(next.elapsedMs);
     }
     if (reason === 'leave') leaveClock();

@@ -30,6 +30,67 @@ it('keeps both version 3 board formats when the old clock ran backwards', () => 
   }
 });
 
+it('ignores the time and position of another tab when a saved cell cannot be restored', async () => {
+  const storage = memory();
+  for (const [slot, type, save, broken] of [
+    [sudoku, 'sudoku', start, [
+      { cells: start.cells.slice(1) },
+      { cells: [10, ...start.cells.slice(1)] },
+      { cells: start.cells.map((v, i) => i === 2 ? 0 : v) }
+    ]],
+    [greco, 'grecolatin', symbols, [
+      { digits: symbols.digits.slice(1) },
+      { letters: symbols.letters.slice(1) },
+      { digits: [5, ...symbols.digits.slice(1)] },
+      { letters: [-2, ...symbols.letters.slice(1)] },
+      { letters: symbols.letters.map((v, i) => i === 9 ? -1 : v) }
+    ]]
+  ] as const) {
+    storage.saveGame(slot, save);
+    const observed = vi.fn();
+    const restore = vi.fn();
+    const active = storage.open(slot, type, true, observed);
+    for (const change of broken) {
+      const invalid = { ...save, ...change, elapsedMs: 90000 };
+      storage.saveGame(slot, invalid);
+      active.follow(restore);
+      await active.persist({ ...save, elapsedMs: 95000 }, 'leave');
+      expect(active.saved).toEqual(save);
+      expect(storage.loadGame(slot)).toEqual(invalid);
+    }
+    expect(observed).not.toHaveBeenCalled();
+    expect(restore).not.toHaveBeenCalled();
+    const valid = { ...save, elapsedMs: 90000, hintsUsed: save.hintsUsed + 1 };
+    storage.saveGame(slot, valid);
+    active.follow(restore);
+    expect(observed).toHaveBeenCalledExactlyOnceWith(valid);
+    expect(restore).toHaveBeenCalledExactlyOnceWith(valid);
+  }
+});
+
+it.each(['sudoku', 'tectonic', 'kakuro', 'yakuso'] as const)('checks the stored %s board and solution before sharing the time', type => {
+  const storage = memory();
+  const slot = 'daily:' + type + ':' + date;
+  const save: SavedGame = saves[slot].data;
+  storage.saveGame(slot, save);
+  const observed = vi.fn();
+  const active = storage.open(slot, type, true, observed);
+  expect(active.saved).toEqual(save);
+  for (const change of [
+    { instance: save.instance.slice(1) },
+    { solution: save.solution.slice(2) },
+    { solution: 'X' + save.solution.slice(1) },
+    { cells: save.cells.slice(1) },
+    { cells: [-3, ...save.cells.slice(1)] }
+  ]) {
+    storage.saveGame(slot, { ...save, ...change, elapsedMs: 90000 });
+    expect(storage.open(slot, type, true).saved).toBeNull();
+    active.follow(() => { throw new Error('unexpected restore'); });
+  }
+  expect(observed).not.toHaveBeenCalled();
+  expect(active.saved).toEqual(save);
+});
+
 it('keeps prior wins after a clock adjustment and accepts the next valid best time', () => {
   const stats = {
     'sudoku:hard': { solved: 11, bestMs: -30000, totalMs: 970000 },
@@ -409,4 +470,28 @@ it('does not replay an older queued edit after a newer write bypasses a denied l
   await first;
   expect(storage.loadGame(sudoku)).toEqual(latest);
   expect(slot.saved).toEqual(latest);
+});
+
+it.each([false, true])('keeps the input time when a departure lock is denied with a pending win and queued Undo set to %s', async undo => {
+  const storage = memory();
+  storage.saveGame(sudoku, start);
+  const slot = storage.open(sudoku, 'sudoku', true);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const request = vi.fn<(_key: string, commit: () => void) => Promise<void>>();
+  request.mockImplementationOnce((_key, commit) => gate.then(commit));
+  if (undo) request.mockImplementationOnce((_key, commit) => gate.then(commit));
+  request.mockRejectedValueOnce(new DOMException('Denied', 'SecurityError'));
+  vi.stubGlobal('navigator', { locks: { request } });
+  const win = { ...start, notes: [], cells: Array.from(start.solution, Number), elapsedMs: 10000, solved: true };
+  const accepted = vi.fn();
+  const edit = slot.persist(win, 'edit', accepted);
+  const last = undo ? start : win;
+  const rewind = undo && slot.persist({ ...start, elapsedMs: 12000 }, 'edit');
+  await slot.persist({ ...last, elapsedMs: 15000 }, 'leave');
+  expect(storage.loadGame(sudoku)).toEqual({ ...last, elapsedMs: 10000, recorded: true });
+  release();
+  await Promise.all([edit, rewind]);
+  expect(accepted).toHaveBeenCalledExactlyOnceWith(10000);
+  expect(storage.getStats('sudoku', 'daily')).toEqual({ solved: 1, totalMs: 10000, bestMs: 10000 });
 });

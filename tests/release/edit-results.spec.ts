@@ -244,6 +244,87 @@ async function leave(tab: Page) {
   await expect(tab.locator('a[href="/daily/sudoku"]')).toBeVisible();
 }
 
+test('rejecting a truncated board also rejects its clock', async ({ context, page }) => {
+  await page.clock.setFixedTime(at(0));
+  await nearlyFinished(page, slot, 'daily', 0);
+  const other = await context.newPage();
+  await other.goto(url);
+  await cell(other).click();
+  await page.clock.setFixedTime(at(10));
+  await expect(other.getByRole('timer')).toContainText('0:10');
+  const saved = await board(page, slot);
+  const key = 'ml:game:' + slot;
+  for (const data of [{ ...saved, cells: saved.cells.slice(1), elapsedMs: 90000 }, saved]) {
+    const event = await other.evaluateHandle(k => ({
+      update: new Promise<number>(resolve => {
+        window.addEventListener('storage', e => {
+          if (e.key === k && e.newValue) resolve(JSON.parse(e.newValue).data.elapsedMs);
+        });
+      })
+    }), key);
+    await page.evaluate(({ key, data }) => {
+      localStorage.setItem(key, JSON.stringify({ version: 3, data }));
+    }, { key, data });
+    expect(await event.evaluate(state => state.update)).toBe(data.elapsedMs);
+    await expect(cell(other)).toHaveText('');
+    await expect(other.getByRole('timer')).toContainText('0:10');
+  }
+  await other.clock.setFixedTime(at(15));
+  await other.keyboard.press(original.solution[0]);
+  await expect(other.locator('.solved .time')).toContainText('0:15');
+  expect((await board(other, slot)).elapsedMs).toBe(15000);
+  expect(await wins(other, 'daily')).toBe(1);
+});
+
+test('a denied departure lock keeps an earlier queued win at the input time', async ({ context, page }) => {
+  const other = await context.newPage();
+  await start(page, other);
+  const gate = await holdSave(page);
+  await gate.evaluate(state => state.acquired);
+  await other.clock.setFixedTime(at(10));
+  await other.keyboard.press(original.solution[0]);
+  expect(await saveOrder(page)).toEqual([false]);
+  await other.evaluate(() => {
+    const request = navigator.locks.request;
+    LockManager.prototype.request = new Proxy(request, {
+      apply(target, receiver, args) {
+        if (args[0] !== 'ml:save') return Reflect.apply(target, receiver, args);
+        LockManager.prototype.request = request;
+        document.body.dataset.denied = 'true';
+        return Promise.reject(new DOMException('Denied', 'SecurityError'));
+      }
+    });
+  });
+  await other.clock.setFixedTime(at(15));
+  await leave(other);
+  await expect(other.locator('body')).toHaveAttribute('data-denied', 'true');
+  expect(await board(other, slot)).toMatchObject({ elapsedMs: 10000, solved: true, recorded: true });
+  await gate.evaluate(state => state.release());
+  await other.evaluate(() => navigator.locks.request('ml:save', () => {}));
+  await other.locator('a[href="/daily/sudoku"]').click();
+  await expect(other.locator('.solved .time')).toContainText('0:10');
+  expect(await wins(other, 'daily')).toBe(1);
+});
+
+for (const undo of [false, true]) {
+  const position = undo ? 'the position after Undo' : 'the other move';
+  test('leaving before a rejected finish returns keeps ' + position + ' and the wait', async ({ context, page }) => {
+    const other = await context.newPage();
+    const result = await competingEdits(page, other, original.solution[0]);
+    if (undo) await page.getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(() => result.evaluate(state => state.changes)).toEqual(undo ? [1, 0] : [1]);
+    await leave(page);
+    await other.clock.setFixedTime(at(15));
+    await leave(other);
+    await other.evaluate(() => navigator.locks.request('ml:save', () => {}));
+    await result.evaluate(state => state.release());
+    const saved = await board(other, slot);
+    expect(saved.cells[0]).toBe(undo ? 0 : 1);
+    expect(saved.elapsedMs).toBe(15000);
+    expect(await wins(other, 'daily')).toBe(0);
+  });
+}
+
 async function queueFinish(page: Page, other: Page, undo: typeof returns[number]['undo'], after?: 'edit' | 'redo') {
   const gate = await holdSave(page);
   await gate.evaluate(state => state.acquired);
@@ -403,6 +484,26 @@ for (const rewind of [true, false]) {
       expect(stats).toEqual({ solved: 1, totalMs: 50000, bestMs: 50000 });
     });
   }
+
+  test('leaving before a pending restore keeps the other move and time after ' + condition, async ({ context, page }) => {
+    const other = await context.newPage();
+    const pending = await delayEdit(page, other, rewind, 'restore');
+    await leave(other);
+    expect(await saveOrder(page)).toEqual([false, true, false]);
+    await page.clock.setFixedTime(at(pending.releaseAt + 10));
+    await pending.release();
+    await other.locator('a[href="/daily/sudoku"]').click();
+    await expect(cell(other)).toHaveText('1');
+    expect(await wins(other, 'daily')).toBe(0);
+    expect((await board(other, slot)).elapsedMs).toBe(45000);
+    await expect(other.getByRole('timer')).toContainText('0:45');
+    await other.clock.setFixedTime(at(pending.releaseAt + 15));
+    await cell(other).click();
+    await other.keyboard.press(original.solution[0]);
+    expect(await shareWinningTime(other)).toContain(' · 0:50 · ');
+    expect((await board(other, slot)).elapsedMs).toBe(50000);
+    expect(await wins(other, 'daily')).toBe(1);
+  });
 
   for (const action of ['win', 'leave']) {
     const event = action === 'win' ? 'winning' : 'leaving the board';
