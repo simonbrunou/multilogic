@@ -1,0 +1,104 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { expect, test, type Page } from '@playwright/test';
+import type { PuzzleBundle } from '../../scripts/pregen';
+import type { SavedGame, SavedGreco } from '../../src/lib/storage';
+
+interface Daily {
+  type: string;
+  hash: string;
+  slot: string;
+  instance: string;
+  solution: string;
+  fallback: number;
+}
+
+const rows: Daily[] = JSON.parse(readFileSync('tests/compat/replays.json', 'utf8'));
+const dailies = rows.filter(row => row.hash);
+const saves: Record<string, { version: number; data: SavedGame | SavedGreco }> =
+  JSON.parse(readFileSync('tests/compat/saves.json', 'utf8'));
+
+async function openDaily(page: Page, row: Daily) {
+  await page.goto('/daily/' + row.type + row.hash);
+  const grid = page.getByRole('grid');
+  await expect(grid).toHaveAccessibleName(/.+/);
+  await expect(grid.locator('button[tabindex="0"]')).toHaveCount(1);
+  const key = 'ml:game:' + row.slot;
+  await page.waitForFunction(k => localStorage.getItem(k) !== null, key);
+  return page.evaluate(k => JSON.parse(localStorage.getItem(k)!), key);
+}
+
+test('serves the packaged entry point and version 4 bundle', async ({ request }) => {
+  const page = await request.get('/');
+  expect(page.status()).toBe(200);
+  expect(page.headers()['content-type']).toMatch(/^text\/html/);
+  const html = await page.text();
+  expect(html).toMatch(/^<!doctype html>/i);
+  if (!process.env.ML_ORIGIN) expect(html).toBe(readFileSync('build/index.html', 'utf8'));
+  const bundle = await request.get('/puzzles.bundle.json');
+  expect(bundle.status()).toBe(200);
+  expect(bundle.headers()['content-type']).toMatch(/^application\/json/);
+  expect(createHash('sha256').update(await bundle.body()).digest('hex')).toBe(
+    '83b3fea91441f85b23e5ad88732b3414f536c03f3a03cc5fc2fdd80793d19049'
+  );
+});
+
+test.describe('cold start', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  test('generates the original live dailies behind old links', async ({ page }) => {
+    const workers: string[] = [];
+    page.on('worker', worker => workers.push(worker.url()));
+    for (const row of dailies) {
+      const save = await openDaily(page, row);
+      expect(save.version).toBe(3);
+      expect(save.data.instance).toBe(row.instance);
+      if (row.solution) expect(save.data.solution).toBe(row.solution);
+    }
+    expect(workers.filter(url => url.includes('generate.worker'))).toHaveLength(5);
+  });
+
+  test('selects baked boards when the worker cannot load', async ({ page, context, request }) => {
+    const bundle: PuzzleBundle = await (await request.get('/puzzles.bundle.json')).json();
+    let blocked = 0;
+    await context.route('**/*generate.worker*', route => {
+      blocked++;
+      return route.abort();
+    });
+    for (const row of dailies) {
+      const baked = bundle.puzzles[row.fallback];
+      expect(baked.instance).not.toBe(row.instance);
+      const save = await openDaily(page, row);
+      expect(save.data.instance).toBe(baked.instance);
+      if (baked.solution) expect(save.data.solution).toBe(baked.solution);
+    }
+    expect(blocked).toBe(5);
+  });
+
+  test('resumes version 3 numeric and two-part saves without generating new boards', async ({ page }) => {
+    const workers: string[] = [];
+    page.on('worker', worker => workers.push(worker.url()));
+    await page.clock.setFixedTime(new Date('2026-12-20T14:00:00Z'));
+    await page.goto('/');
+    await page.evaluate(entries => {
+      for (const [slot, value] of Object.entries(entries)) {
+        localStorage.setItem('ml:game:' + slot, JSON.stringify(value));
+      }
+    }, saves);
+    for (const row of dailies) {
+      expect(await openDaily(page, row)).toEqual(saves[row.slot]);
+    }
+    expect(workers).toHaveLength(0);
+  });
+});
+
+test('opens every daily deep link offline after first installation', async ({ page, context }) => {
+  await page.goto('/');
+  await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  await context.setOffline(true);
+  for (const row of dailies) {
+    const save = await openDaily(page, row);
+    expect(save.data.instance).toBe(row.instance);
+  }
+});

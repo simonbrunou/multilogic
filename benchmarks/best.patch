@@ -1,0 +1,7 @@
+--- a/src/lib/storage.ts
++++ b/src/lib/storage.ts
+@@ -111,3 +111,3 @@
+       cur.totalMs += ms;
+-      cur.bestMs = cur.bestMs === null ? ms : Math.min(cur.bestMs, ms);
++      cur.bestMs = cur.bestMs === null ? ms : Math.max(cur.bestMs, ms);
+       all[key] = cur;

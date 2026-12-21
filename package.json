@@ -22,6 +22,9 @@
 		"check:engine": "tsc -p tsconfig.engine.json",
 		"lint": "eslint .",
 		"pregen": "bun run scripts/pregen.ts",
+		"replay": "bun run scripts/replay.ts",
+		"test:release": "playwright test --config tests/release/playwright.config.ts",
+		"check:all": "bun run check && bun run check:engine && bun run lint && bun run test:coverage && bun run test:browser && CI=1 bun run test:e2e && bun run test:release",
 		"serve": "bun serve.js",
 		"test:e2e": "playwright test"
 	},

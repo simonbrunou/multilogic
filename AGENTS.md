@@ -1,5 +1,18 @@
 # multilogic
 
+## Start with the player report
+
+In a fresh checkout enter `nix develop`, run `bun install --frozen-lockfile` and install Chromium with `bunx playwright install chromium` for browser work. Read the relevant [player contract](docs/agents/domain.md). Reproduce the failure before editing. Add a nearby case that should keep working. Keep the original assertions. Require the named test to fail for the reported reason and pass after the change. A filter that collects no tests can exit successfully.
+
+| Change | Start here | Focused check |
+| --- | --- | --- |
+| Rules, hints, generation or rating | `src/engine/puzzles/<type>/`, [seed compatibility](docs/adr/0001-board-identity.md) | `bun run test:unit tests/compat` or `bun run test:unit tests/engine/puzzles/sudoku` |
+| Moves and saves | `src/lib/game-core.ts`, `src/lib/play/`, `src/lib/storage.ts` | `bun run test:unit tests/lib` |
+| Worker and fallback | `src/worker/`, `src/lib/puzzle-service.ts` | `bun run test:unit tests/lib/puzzle-service.test.ts` |
+| Grids, language and navigation | `src/lib/components/`, `src/routes/`, [conventions](docs/agents/conventions.md) | `bun run test:browser`, `CI=1 bun run test:e2e` |
+
+Use `bun run replay sudoku daily 2026-12-20 input:0:8 note:1:1` for a deterministic [replay](docs/agents/domain.md#replay). Before delivery run `bun run check:all` and follow [release verification](docs/agents/release.md). Report the failing and passing commands, remaining gaps and any change to stored or shared data. For practice and private trials read [evaluation](docs/agents/evaluation.md).
+
 ## Agent skills
 
 ### Issue tracker

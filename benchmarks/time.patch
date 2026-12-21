@@ -1,0 +1,7 @@
+--- a/src/lib/share.ts
++++ b/src/lib/share.ts
+@@ -16,3 +16,3 @@
+   const totalSeconds = Math.floor(d.timeMs / 1000);
+-  const mm = Math.floor(totalSeconds / 60);
++  const mm = Math.ceil(totalSeconds / 60);
+   const ss = totalSeconds % 60;
