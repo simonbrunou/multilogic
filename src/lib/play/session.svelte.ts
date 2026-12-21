@@ -50,10 +50,11 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
 
   function resumePlay() {
     if (!clock) return;
-    // Restart a stopped timer first to clear the pending finish. A tab that
-    // joined late can have an earlier shared start than its local timer.
+    // Undo can leave the timer stopped while a longer time arrives. The
+    // slot remembers that time even if a later edit changes nothing.
     store.resumeTimer();
-    store.advanceClock(clock.atEdit(store.elapsedNow(), false));
+    const saved = active?.slot?.saved?.elapsedMs ?? 0;
+    store.advanceClock(clock.atEdit(Math.max(saved, store.elapsedNow()), false));
   }
 
   function showEdit(next: Snapshot, accepted: number | undefined, collision?: Snapshot | null) {
