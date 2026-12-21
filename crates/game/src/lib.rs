@@ -21,7 +21,10 @@ pub use rng::Rng;
 use serde::{Deserialize, Serialize};
 
 pub fn generate(puzzle: Puzzle, difficulty: Band, seed: &str) -> Result<Board, String> {
-    let rng = &mut Rng::new(seed);
+    generate_with_rng(puzzle, difficulty, &mut Rng::new(seed))
+}
+
+fn generate_with_rng(puzzle: Puzzle, difficulty: Band, rng: &mut Rng) -> Result<Board, String> {
     match puzzle {
         Puzzle::Sudoku => {
             let g = sudoku::generate(rng, difficulty)?;
@@ -45,6 +48,14 @@ pub fn generate(puzzle: Puzzle, difficulty: Band, seed: &str) -> Result<Board, S
     }
 }
 
+// Native replay accepts text. The worker preserves arbitrary JavaScript strings.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Seed {
+    Text(String),
+    Units(Vec<u16>),
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "op", content = "args", rename_all = "camelCase")]
 enum Request {
@@ -57,7 +68,7 @@ enum Request {
     DecodeShare(String),
     Elapsed(u64),
     Fallback(Vec<(String, Band)>, String, Band, Vec<u16>),
-    Generate(Puzzle, Band, String),
+    Generate(Puzzle, Band, Seed),
     Seed(Vec<u16>),
     Draw(Rng),
     Shuffle(Rng, usize),
@@ -140,7 +151,10 @@ pub fn dispatch(json: &[u8]) -> Result<String, String> {
         Request::Fallback(entries, puzzle, target, seed) => {
             encode(app::fallback(&entries, &puzzle, target, &seed))
         }
-        Request::Generate(puzzle, band, seed) => encode(generate(puzzle, band, &seed)?),
+        Request::Generate(puzzle, band, seed) => encode(match seed {
+            Seed::Text(text) => generate(puzzle, band, &text)?,
+            Seed::Units(units) => generate_with_rng(puzzle, band, &mut Rng::from_units(&units))?,
+        }),
         Request::Seed(units) => encode(Rng::from_units(&units)),
         Request::Draw(mut rng) => encode((rng.word(), rng)),
         Request::Shuffle(mut rng, n) => encode((rng.order(n), rng)),

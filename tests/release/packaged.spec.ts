@@ -58,6 +58,33 @@ test.describe('cold start', () => {
     expect(workers.filter(url => url.includes('generate.worker'))).toHaveLength(5);
   });
 
+  test('preserves JavaScript seeds with unpaired UTF-16 code units', async ({ page }) => {
+    const start = page.waitForEvent('worker');
+    await openDaily(page, dailies[0]);
+    const results = await page.evaluate(async script => {
+      const worker = new Worker(script, { type: 'module' });
+      const results = [];
+      try {
+        for (const seed of ['\ud800', '\udfff', 'élève|🔎']) {
+          results.push(await new Promise((resolve, reject) => {
+            worker.onmessage = event => resolve(event.data);
+            worker.onerror = event => reject(new Error(event.message));
+            worker.postMessage({ kind: 'generate', puzzle: 'sudoku', difficulty: 'medium', id: 1, seed });
+          }));
+        }
+        return results;
+      } finally {
+        worker.terminate();
+      }
+    }, (await start).url());
+    // The original TypeScript worker produced three distinct boards.
+    expect(results).toMatchObject([
+      { kind: 'result', instance: '004000000208010000005028600000007008800000007090030401046709082300006050000000000' },
+      { kind: 'result', instance: '000800000069007001800900050700004900090000000004010020502030006000072400400000500' },
+      { kind: 'result', instance: '007000030001040900000032040700008002000704300090000000400000100603000809020000005' }
+    ]);
+  });
+
   test('answers the first request while Wasm loads and honors cancellation', async ({ page, request }) => {
     const row = dailies.find(daily => daily.type === 'yakuso')!;
     const start = page.waitForEvent('worker');

@@ -1,4 +1,5 @@
 import { call } from '#game';
+import { seedUnits } from './seed';
 
 /** A caller can keep drawing after a Rust generator consumes part of a stream. */
 export interface PRNG {
@@ -17,10 +18,9 @@ export function advance<T>(prng: PRNG, op: string, args: unknown): T {
 
 export function createPrng(seed: string | number): PRNG {
   const str = typeof seed === 'number' ? 'n:' + seed : seed;
-  const units = Array.from({ length: str.length }, (_, i) => str.charCodeAt(i));
   const next = () => advance<number>(prng, 'draw', prng.words) / 4294967296;
   const prng: PRNG = {
-    words: call('seed', units),
+    words: call('seed', seedUnits(str)),
     next,
     int(n: number) {
       if (n <= 0) throw new RangeError('int(n) requires n > 0, got ' + n);

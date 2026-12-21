@@ -1,4 +1,5 @@
 import { call } from '#game';
+import { seedUnits } from '../engine/core/seed';
 import type { Difficulty, PuzzleType } from '../engine/core/types';
 import type { WorkerRequest, WorkerResponse } from '../worker/protocol';
 
@@ -42,8 +43,7 @@ export function pickFromBundle(
 ): PuzzleResult | null {
   if (!bundle) return null;
   const entries = bundle.puzzles.map(p => [p.type, p.achieved]);
-  const units = Array.from({ length: seed.length }, (_, i) => seed.charCodeAt(i));
-  const index = call<number | null>('fallback', [entries, puzzle, difficulty, units]);
+  const index = call<number | null>('fallback', [entries, puzzle, difficulty, seedUnits(seed)]);
   if (index === null) return null;
   const pick = bundle.puzzles[index];
   return { instance: pick.instance, solution: pick.solution, achievedDifficulty: pick.achieved, source: 'baked' };

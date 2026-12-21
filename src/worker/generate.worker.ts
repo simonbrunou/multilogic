@@ -1,4 +1,5 @@
 /// <reference lib="webworker" />
+import { seedUnits } from '../engine/core/seed';
 import type { ResultResponse, WorkerRequest, WorkerResponse } from './protocol';
 
 // Install the listener synchronously. A top-level await for Wasm can lose
@@ -13,7 +14,9 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
   try {
     const { call } = await import('#game');
     if (ctrl.signal.aborted) return;
-    const board = call<Omit<ResultResponse, 'kind' | 'id'>>('generate', [req.puzzle, req.difficulty, req.seed]);
+    const board = call<Omit<ResultResponse, 'kind' | 'id'>>('generate', [
+      req.puzzle, req.difficulty, seedUnits(req.seed)
+    ]);
     const msg: ResultResponse = { kind: 'result', id: req.id, ...board };
     self.postMessage(msg);
   } catch (err) {
