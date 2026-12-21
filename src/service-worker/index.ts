@@ -5,8 +5,7 @@
 // puzzles.bundle.json), and prerendered pages; serve them cache-first. For anything else,
 // go to the network and fall back to cache; for a navigation that misses (an offline deep
 // link to a client-rendered route like /play/sudoku) serve the cached app shell so the SPA
-// router can take over. We do NOT skipWaiting — a new build activates on next cold start, so a
-// running session never has its hashed chunks swapped underneath it.
+// router can take over. Activation waits for a cold start or explicit acceptance.
 
 import { version } from '$app/env';
 import { assets, immutable, prerendered } from '$app/manifest';
@@ -14,17 +13,34 @@ import { self as sw } from '$app/service-worker';
 
 const CACHE = `ml-cache-${version}`;
 // Manifest paths are relative to the base path (none here: the app is served from the root).
-const PRECACHE = [...immutable, ...assets, ...prerendered].map(({ path }) => `/${path}`);
+const PRECACHE = [...new Set([...immutable, ...assets, ...prerendered].map(({ path }) => `/${path}`))];
+
+async function install() {
+  const cache = await caches.open(CACHE);
+  try {
+    await cache.addAll(PRECACHE);
+    for (const path of PRECACHE.filter(url => url.endsWith('.wasm'))) {
+      const file = await cache.match(path);
+      if (file?.headers.get('content-type') !== 'application/wasm' ||
+          !WebAssembly.validate(await file.arrayBuffer())) {
+        throw new Error('Invalid cached game module');
+      }
+    }
+  } catch (error) {
+    await caches.delete(CACHE);
+    throw error;
+  }
+}
 
 sw.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(PRECACHE)));
+  event.waitUntil(install());
 });
 
 sw.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
       for (const key of await caches.keys()) {
-        if (key !== CACHE) await caches.delete(key);
+        if (key.startsWith('ml-cache-') && key !== CACHE) await caches.delete(key);
       }
       await sw.clients.claim();
     })()

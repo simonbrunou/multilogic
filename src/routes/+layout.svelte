@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { browser } from '$app/env';
+	import { available } from '#game';
 	import { initLocale, t } from '#lib/i18n/index.js';
 	import { initTheme } from '#lib/theme.svelte.js';
 	import UpdatePrompt from '#lib/components/UpdatePrompt.svelte';
@@ -20,16 +21,23 @@
 	<title>Multilogic</title>
 </svelte:head>
 
-<svelte:boundary onerror={(error) => console.error('[multilogic] render error', error)}>
-	{@render children()}
+{#snippet retry(action: () => void)}
+	<main class="app-error" role="alert">
+		<p>{t('error.title')}</p>
+		<button onclick={action}>{t('error.reload')}</button>
+	</main>
+{/snippet}
 
-	{#snippet failed(_error, reset)}
-		<main class="app-error">
-			<p>{t('error.title')}</p>
-			<button onclick={reset}>{t('error.reload')}</button>
-		</main>
-	{/snippet}
-</svelte:boundary>
+{#if available}
+	<svelte:boundary onerror={(error) => console.error('[multilogic] render error', error)}>
+		{@render children()}
+		{#snippet failed(_error, reset)}
+			{@render retry(reset)}
+		{/snippet}
+	</svelte:boundary>
+{:else}
+	{@render retry(() => location.reload())}
+{/if}
 
 <UpdatePrompt />
 

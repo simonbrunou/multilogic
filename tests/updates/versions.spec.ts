@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
-import { mkdir, rename, symlink } from 'node:fs/promises';
+import { cp, mkdir, rename, symlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { expect, test as base, type Page } from '@playwright/test';
 
@@ -99,6 +99,44 @@ test('first install stays on the page and the next controller reloads it', async
   await expect(page.getByRole('grid')).toBeVisible();
   expect(loads).toBe(2);
 });
+
+for (const failure of ['missing', 'corrupt']) {
+  test('a ' + failure + ' module leaves the previous build available offline', async ({ page, context, publish }, info) => {
+    const incomplete = info.outputPath('incomplete');
+    let modulePath = '';
+    await cp(candidate, incomplete, {
+      recursive: true, filter: (from, to) => {
+        if (!from.endsWith('.wasm')) return true;
+        modulePath = to;
+        return false;
+      }
+    });
+    expect(modulePath).toBeTruthy();
+    if (failure === 'corrupt') await writeFile(modulePath, '<!doctype html>');
+    await publish(old);
+    await page.goto(origin);
+    await activated(page, old);
+    await publish(incomplete);
+    const state = await page.evaluate(async () => {
+      const registration = await navigator.serviceWorker.ready;
+      await registration.update();
+      const installing = registration.installing;
+      if (!installing) return registration.waiting?.state ?? 'no worker';
+      return new Promise<string>(resolve => {
+        function check() {
+          if (installing!.state !== 'installing') resolve(installing!.state);
+        }
+        installing.addEventListener('statechange', check);
+        check();
+      });
+    });
+    expect(state).toBe('redundant');
+    await activated(page, old);
+    await context.setOffline(true);
+    await open(page, 'sudoku');
+    expect(await visibleVersion(page)).toBe(version(old));
+  });
+}
 
 test('two tabs defer an upgrade, accept it and roll back with v3 saves', async ({ page, context, publish }) => {
   const other = await context.newPage();

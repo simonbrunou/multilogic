@@ -161,3 +161,56 @@ test('each Greco-Latin hint fills a missing digit or letter and can be undone', 
   await expect.poll(async () => symbols(await read())).not.toEqual(symbols(previous));
   expect((await read()).hintsUsed).toBe(3);
 });
+
+test('precaches one working Wasm module for both the page and its worker', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  const modules = await page.evaluate(async () => {
+    const cache = await caches.open((await caches.keys()).find(k => k.startsWith('ml-cache-'))!);
+    const files = (await cache.keys()).filter(req => req.url.endsWith('.wasm'));
+    return Promise.all(files.map(async req => {
+      const file = (await cache.match(req))!;
+      return [file.status, file.headers.get('content-type'), WebAssembly.validate(await file.arrayBuffer())];
+    }));
+  });
+  expect(modules).toEqual([[200, 'application/wasm', true]]);
+});
+
+test('missing build assets do not return the application shell', async ({ request }) => {
+  for (const ext of ['wasm', 'js']) {
+    const response = await request.get('/_app/immutable/assets/missing.' + ext);
+    expect(response.status()).toBe(404);
+    expect(response.headers()['content-type']).not.toMatch(/^text\/html/);
+  }
+});
+
+test.describe('missing Wasm', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  test('a failed download allows a reload without losing the saved board', async ({ page }) => {
+    const row = dailies.find(daily => daily.type === 'sudoku')!;
+    await page.goto('/');
+    await page.evaluate(({ key, save }) => localStorage.setItem(key, JSON.stringify(save)), {
+      key: 'ml:game:' + row.slot, save: saves[row.slot]
+    });
+    await page.route('**/*.wasm', route => route.abort());
+    await page.goto('/daily/' + row.type + row.hash);
+    const retry = page.getByRole('button', { name: 'Reload' });
+    await expect(retry).toBeVisible();
+    await page.unroute('**/*.wasm');
+    await retry.click();
+    await expect(page.getByRole('grid')).toBeVisible();
+    const save = await page.evaluate(k => JSON.parse(localStorage.getItem(k)!), 'ml:game:' + row.slot);
+    expect(save).toEqual(saves[row.slot]);
+  });
+
+  test('a missing worker module falls back after the page loads', async ({ page, context, request }) => {
+    const row = dailies.find(daily => daily.type === 'sudoku')!;
+    const bundle: PuzzleBundle = await (await request.get('/puzzles.bundle.json')).json();
+    let downloads = 0;
+    await context.route('**/*.wasm', route => ++downloads === 1 ? route.continue() : route.abort());
+    const save = await openDaily(page, row);
+    expect(downloads).toBe(2);
+    expect(save.data.instance).toBe(bundle.puzzles[row.fallback].instance);
+  });
+});

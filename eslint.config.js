@@ -30,5 +30,5 @@ export default tseslint.config(
     files: ['serve.js'],
     languageOptions: { globals: { process: 'readonly', console: 'readonly' } }
   },
-  { ignores: ['.svelte-kit/', 'build/', 'node_modules/'] }
+  { ignores: ['.svelte-kit/', 'build/', 'node_modules/', 'test-results/'] }
 );

@@ -28,6 +28,17 @@ export default defineConfig({
 					'base-uri': ['self']
 				}
 			}
-		})
+		}),
+		{
+			name: 'multilogic-shared-assets',
+			enforce: 'post',
+			config(config) {
+				// Give the worker and the page the same content-addressed Wasm URL.
+				const output = config.build?.rolldownOptions?.output;
+				if (output && !Array.isArray(output) && output.assetFileNames) {
+					return { worker: { rolldownOptions: { output: { assetFileNames: output.assetFileNames } } } };
+				}
+			}
+		}
 	]
 });

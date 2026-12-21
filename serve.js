@@ -27,7 +27,7 @@ const MIME = {
 };
 
 // Hardening headers applied to every response. The full content policy (script/style/img/…)
-// is emitted as a <meta> CSP by SvelteKit (svelte.config.js `kit.csp`); `frame-ancestors`
+// is emitted as a <meta> CSP by SvelteKit (vite.config.ts). `frame-ancestors`
 // is not honored in <meta>, so clickjacking + MIME-sniffing + referrer leakage are covered
 // here at the HTTP layer.
 const SECURITY_HEADERS = {
@@ -55,18 +55,21 @@ const server = createServer(async (req, res) => {
     const target = join(ROOT, safe);
 
     let resolved = (await fileAt(target)) || (await fileAt(join(target, 'index.html')));
-    let status = 200;
     if (!resolved) {
-      // SPA fallback — client-side router handles the route.
+      // Cache.addAll accepts a 200 HTML fallback as a successful download.
+      if (safe.startsWith('/_app/') || safe === '/puzzles.bundle.json' || safe === '/service-worker.js') {
+        res.writeHead(404, { 'content-type': 'text/plain', 'cache-control': 'no-store', ...SECURITY_HEADERS });
+        res.end('Not found');
+        return;
+      }
       resolved = join(ROOT, 'index.html');
-      status = 200;
     }
 
     const data = await readFile(resolved);
     const ext = extname(resolved);
     // Hashed build assets are immutable; HTML should not be cached hard.
-    const immutable = resolved.includes('/_app/') && ext !== '.html';
-    res.writeHead(status, {
+    const immutable = resolved.includes('/_app/immutable/');
+    res.writeHead(200, {
       'content-type': MIME[ext] || 'application/octet-stream',
       'cache-control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
       ...SECURITY_HEADERS
