@@ -147,7 +147,7 @@ for (const [entry, rollover] of [
   ['shared link', false], ['daily list', false], ['shared link', true], ['daily list', true]
 ] as const) {
   const title = rollover
-    ? 'a first-install tab recovers the saved move offline across UTC midnight via the ' + entry
+    ? 'a first-install tab opened via the ' + entry + ' recovers the move offline on a dated link after UTC midnight'
     : 'a first-install tab keeps its daily offline after updating via the ' + entry;
   test(title, async ({ page, site }) => {
     await site.publish(old);
