@@ -5,8 +5,10 @@ Use the [glossary](../../GLOSSARY.md) and check the [decisions](../adr/) for the
 ## Replay
 
 1. Run `bun run replay sudoku daily 2026-12-20` to reproduce an old share. For a raw seed run `bun run replay tectonic hard 'élève|🔎'`. Pass a type, a band and a string seed, or a type, `daily` and an ISO date.
-2. Append zero-based numeric actions in order. Try `bun run replay sudoku daily 2026-12-20 input:0:8 note:1:1 erase:0 undo redo`. Inspect the cells, notes, conflicts and next hint in the JSON. For Greco-Latin the replay inspects the initial pairs, validation and hint. Use the browser for edits to a single dimension.
+2. Append zero-based numeric actions in order. Try `bun run replay sudoku daily 2026-12-20 input:0:8 note:1:1 erase:0 undo redo`. Inspect the cells, notes, conflicts and next hint in the JSON. For Greco-Latin use `bun run replay grecolatin daily 2026-12-20 digit:0:1 letter:0:A clear:0 undo hint`. Positions start at zero. Enter symbols as displayed. The output shows each half separately using the save format.
 3. Compare with `tests/compat/replays.json`. The 25 rows come from TypeScript revision `93ba9d0`, one daily and one Unicode seed in each band per type. The fallback index is zero-based in the version 4 bundle. The command runs live generation only. For the worker and fallback use the [packaged tests](release.md).
+
+For a native worker request run `echo '{"op":"generate","args":["sudoku","medium","sudoku|daily|2026-12-20"]}' | cargo run --locked --quiet --bin replay`. Compare the serialized instance, solution and achieved band. See [the Rust boundary](../adr/0002-rust-game.md) before changing request fields.
 
 ## Rules at the board
 

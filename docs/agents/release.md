@@ -4,9 +4,11 @@ Run these checks at the commit you intend to ship, inside the [project shell](..
 
 ## Local checks
 
-1. Run `bun run check:all`. This runs the type checks, lint, unit coverage, component tests, end-to-end tests and packaged checks. The end-to-end server builds the bundle and app. Keep ports 4173 and 4189 free. A filtered Vitest run needs a positive test count.
-2. To exercise the static package separately run `bun run pregen && bun run build && bun run test:release`. The suite starts `bun serve.js` and compares the HTML with `build/index.html`. With an already running local container set `ML_ORIGIN` to its loopback origin for `bun run test:release`. Verify its image and revision separately.
-3. Exercise both production recipes after a packaging change. Check the entry document, bundle digest, worker execution, forced fallback, version 3 saves and offline navigation. Verify each asset's status, MIME type and contents. An unknown path can return the HTML entry point.
+1. Run `bun run check:all`. This runs the Rust checks, builds Wasm and runs type checks, lint, unit coverage, component tests, end-to-end tests and packaged checks. The end-to-end server builds the bundle and app. Keep ports 4173 and 4189 free. A filtered Vitest run needs a positive test count.
+2. To exercise the static package separately run `bun run wasm && bun run pregen && bun run build && bun run test:release`. The suite starts `bun serve.js` and compares the HTML with `build/index.html`. With an already running local container set `ML_ORIGIN` to its loopback origin for `bun run test:release`. Verify its image and revision separately.
+3. Exercise both production recipes after a packaging change. Check the entry document, bundle digest, worker execution, forced fallback, version 3 saves and offline navigation. Verify each asset's status, MIME type and contents. For Wasm, check the MIME type, first four bytes and compilation. An HTML response with status 200 is a failure.
+4. Set `ML_PREVIOUS_BUILD` to an absolute path to the previous `build/` directory and run `bun run test:upgrade`. The two packages need distinct versions. The tests switch the files served on port 4197 with the candidate's server. They cover a deferred update, two tabs, missing and corrupt Wasm, offline links and rollback.
+5. To measure worker startup and generation together run `bun run bench:workers` with port 4195 free. Each row uses a new worker after one initial game on the same origin. The command checks the 25 [replay inputs](domain.md#replay) and reports durations in milliseconds. It accepts package roots containing `serve.js` and `build/` as arguments. A timeout has no result. Report it separately.
 
 ## Player checks
 

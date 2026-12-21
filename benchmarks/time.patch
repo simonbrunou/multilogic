@@ -1,7 +1,7 @@
---- a/src/lib/share.ts
-+++ b/src/lib/share.ts
-@@ -16,3 +16,3 @@
-   const totalSeconds = Math.floor(d.timeMs / 1000);
--  const mm = Math.floor(totalSeconds / 60);
-+  const mm = Math.ceil(totalSeconds / 60);
-   const ss = totalSeconds % 60;
+--- a/crates/game/src/app.rs
++++ b/crates/game/src/app.rs
+@@ -80,3 +80,3 @@
+     let s = ms / 1_000;
+-    format!("{}:{:02}", s / 60, s % 60)
++    format!("{}:{:02}", s.div_ceil(60), s % 60)
+ }

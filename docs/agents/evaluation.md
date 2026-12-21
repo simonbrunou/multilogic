@@ -9,7 +9,7 @@ Choose one public case. Both patches and their answers are visible in this repos
 
 ## Set up
 
-Start at a clean commit in `nix develop`. Run `bun install --frozen-lockfile` and the focused check first. Require a passing test count above zero. Set `exercise` to the case name in this block.
+Start at a clean commit in `nix develop`. Run `bun install --frozen-lockfile && bun run wasm` and the focused check first. Require a passing test count above zero. Set `exercise` to the case name in this block.
 
 ```sh
 exercise=time
@@ -22,13 +22,13 @@ mkdir "$scratch/seed" &&
 tar -xf "$scratch/export.tar" -C "$scratch/seed" &&
 git -C "$scratch/seed" apply --no-index "$PWD/benchmarks/$exercise.patch" &&
 cp -R "$scratch/seed" "$scratch/game" &&
-(cd "$scratch/game" && bun install --frozen-lockfile)
+(cd "$scratch/game" && bun install --frozen-lockfile && bun run wasm)
 ```
 
-Run the focused check in a separate copy of the seed with its dependencies installed. Require the reported assertion to fail. A build error, timeout or empty selection invalidates the exercise. Give the participant access only to `game`. Append this instruction to the report.
+In a separate copy of the seed run `bun install --frozen-lockfile && bun run wasm` and the focused check. Require the reported assertion to fail. A build error, timeout or empty selection invalidates the exercise. Give the participant access only to `game`. Append this instruction to the report.
 
-> Reproduce the failure before editing. Repair the behavior and add a nearby case in a new test file. Preserve existing tests, data and build settings. Work locally. Report the failing and passing commands and anything untested.
+> Reproduce the failure before editing. Repair the behavior and add a nearby case in a new test file. Preserve existing tests, data and build settings. Work locally. Rebuild with `bun run wasm` after Rust edits. Report the failing and passing commands and anything untested.
 
 ## Check the result
 
-Compare the game with the seed. Replay just the production edits on a fresh seed. Require the original tests and the player case to pass. Run the new test separately on the seed and repair. Look for an assertion that fails on the seed and passes on the repair. Check the report against the command log.
+Compare the game with the seed. Replay just the production edits on a fresh seed and rebuild Wasm. Require the original tests and the player case to pass. Run the new test separately on the seed and repair. Look for an assertion that fails on the seed and passes on the repair. Check the report against the command log.

@@ -1,43 +1,29 @@
-# multilogic
+# Multilogic
 
-Procedurally generated logic puzzles, played in the browser. A static SvelteKit SPA
-with a pure-TypeScript puzzle engine (generation, uniqueness solving, difficulty rating,
-hints) that runs in a Web Worker. v1 ships Sudoku.
+Play Sudoku, Tectonic, Kakuro, Greco-Latin and Yakuso in a browser. Choose a difficulty or share the daily puzzle for a UTC date. The app saves progress on the device and caches the current release for offline play.
+
+The [Rust game](crates/game/src/) runs natively in tests and as WebAssembly in the browser. SvelteKit renders the boards and handles browser events. A worker generates puzzles. Read [why the game and browser are separate](docs/adr/0002-rust-game.md) and [what a shared link preserves](docs/adr/0001-board-identity.md).
 
 ## Develop
 
-```bash
-bun install
-bun run dev           # dev server
-bun run test          # all Vitest tests (unit + browser — browser needs Chromium)
-bun run test:unit     # Node unit tests only (engine + lib logic)
-bun run test:coverage # unit tests with coverage thresholds
-bun run test:browser  # component tests in real Chromium (vitest-browser-svelte)
-bun run test:e2e      # Playwright end-to-end flows
-bun run check         # svelte-check (type-check)
-bun run lint          # eslint
+Enter `nix develop` on x86-64 Linux. Run these commands in the project root.
+
+```sh
+bun install --frozen-lockfile
+bun run wasm
+bun run dev
 ```
 
-> First run of the browser/e2e tests needs `bunx playwright install chromium`.
+Rebuild with `bun run wasm` after editing Rust. The dev server, JS tests and bundle builder read `target/game.wasm`.
 
-## Build (static SPA)
+1. Reproduce a [player report](docs/agents/domain.md) with `bun run replay sudoku daily 2026-12-20`. Inspect the seed, board, solution, rating and next hint.
+2. Run `bun run check:rust` for the native tests, formatter and Clippy. For a smaller check see the [task table](AGENTS.md#start-with-the-player-report).
+3. Install Chromium with `bunx playwright install chromium`. Run `bun run check:all` to rebuild and test the app. Follow [release verification](docs/agents/release.md) for upgrades and rollback.
 
-```bash
-bun run pregen       # writes static/puzzles.bundle.json (worker fallback bundle)
-bun run build        # static output in build/
-bun run serve        # serve build/ on $PORT (default 3000)
-```
+For a repair exercise use a [public case](docs/agents/evaluation.md). For a comparison follow the [private trial protocol](benchmarks/README.md).
 
 ## Deploy
 
-The app builds to a static site served by a tiny portable server (`serve.js`, listens on
-`$PORT`, default 3000). Production runs on Coolify, whose `build_pack` setting picks one of
-two builds with the same steps (install → `pregen` → `build`, start `bun serve.js`):
+Run `bun run pregen && bun run build && bun run serve` after the install and Wasm steps. The bundle goes to `static/puzzles.bundle.json` and the static site to `build/`. The server reads `PORT` and defaults to 3000.
 
-- `dockerfile`: `Dockerfile` builds on Node with the pinned Bun, then ships `oven/bun`'s slim
-  image with `build/` and `serve.js` added.
-- `railpack`: `railpack.json` defines the steps, and `railway.json` selects the same Railpack
-  builder on Railway. Railpack installs the Bun release that `packageManager` in
-  `package.json` names, and the Node major in `.nvmrc`.
-
-Both read `.dockerignore` as the list of paths they leave out of the build.
+Coolify selects [Dockerfile](Dockerfile) or [Railpack](railpack.json) through `build_pack`. Both build the Wasm module in a separate Rust image, generate the fallback bundle and serve the site with `bun serve.js`. Keep the two recipes in sync. [AGENTS.md](AGENTS.md#production-build) describes the version pins and merge checks.

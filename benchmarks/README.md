@@ -17,9 +17,9 @@ Use the [public exercises](../docs/agents/evaluation.md) to check setup. Keep sc
 
 ## Run one attempt
 
-Use the export exclusions in [evaluation](../docs/agents/evaluation.md). Give a fresh agent the report, common instructions and one writable copy of the broken version. Mount only that copy, the toolchain and clean dependency caches. Restrict processes, network, history and access to sibling runs. Give each browser run a fresh profile and isolated server. Record any access outside the interface.
+Use the export exclusions in [evaluation](../docs/agents/evaluation.md). Give a fresh agent the report, common instructions and one writable copy of the broken version. Normalize file times so the edits are harder to identify by metadata. Mount only that copy, the toolchain and clean dependency caches. Restrict processes, network, history and access to sibling runs. Give each browser run a fresh profile and isolated server. Record any access outside the interface.
 
-Keep the grader separate. Record the original command results, resource counters, budget exhaustion and any intervention. Count a second submission as a retry. Preserve the first result and distinguish a setup failure from a failed repair.
+Keep the grader separate. Save each launch and model setting, supplied task, original command results, resource counters, budget exhaustion and any intervention. Mark any inaccessible fields as unknown. Archive the dependency digests, calibration logs and scoring scripts with the evidence. Count a second submission as a retry. Preserve the first result and distinguish a setup failure from a failed repair.
 
 ## Grade
 

@@ -1,0 +1,18 @@
+# 2. Run the same Rust game natively and in the browser
+
+Accepted.
+
+## Why
+
+Multilogic has five puzzle types, two play modes and separate pages for settings, progress and statistics. Its grids rely on native buttons, focus, translations and responsive CSS. We want to test rules and saved games without starting a browser, while keeping these interactions intact.
+
+## Decision
+
+- Put generation, solving, rating, hints, validation, move history, keyboard movement and save decisions in `crates/game`. Give the game the seed, date or elapsed time it needs. Keep [board identity](0001-board-identity.md) independent of the host.
+- Keep SvelteKit for routes, rendering, focus, translations and browser events. `src/lib/play/session.svelte.ts` connects a route to a game and a storage slot. `src/lib/storage.ts` reads the latest save, asks Rust whether to write it and uses Web Locks when available. Without Web Locks simultaneous writes can race.
+- Load one hashed Wasm asset in two places. The page needs synchronous edits. A separate worker runs generation to keep input responsive. Register its listener before loading Wasm. On navigation the page can terminate the worker. A cancel message cannot interrupt synchronous Rust already running in it.
+- Keep the existing worker messages and TypeScript entry points for the UI, bundle builder and compatibility tests. `src/bridge/bind.ts` sends JSON to `dispatch` in `lib.rs`. The native `replay` binary accepts the same requests, one JSON object per line. Each Wasm instance has its own byte buffer. Copy the response before the next call.
+
+## Consequences
+
+Rust changes need a Wasm rebuild. The browser now downloads a compiled module and copies a game state on edits. Keep the history bounded and compare first loads and real worker replies when changing that boundary. Vitest coverage measures the selected TypeScript files. Use native tests for the Rust implementation and [packaged tests](../agents/release.md) for loading, caching and persistence.
