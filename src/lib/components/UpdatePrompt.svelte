@@ -13,13 +13,14 @@
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
     const sw = navigator.serviceWorker;
 
-    // A controller change on an already-controlled session means a new build has taken over —
-    // either because the user accepted here, or accepted in another tab (skipWaiting + claim
-    // controls every client). Reload so all tabs converge on the new version; in-progress puzzle
-    // state is persisted and restored, so this is non-destructive. A first install (no prior
-    // controller) must NOT reload — that controllerchange is just the initial claim.
-    const hadController = !!sw.controller;
-    const onControllerChange = () => { if (hadController) location.reload(); };
+    // Remember the first claim without reloading. A later replacement can
+    // come from an update accepted here or in a different tab.
+    let controller = sw.controller;
+    const onControllerChange = () => {
+      const previous = controller;
+      controller = sw.controller;
+      if (previous && controller && controller !== previous) location.reload();
+    };
     sw.addEventListener('controllerchange', onControllerChange);
 
     let reg: ServiceWorkerRegistration | undefined;

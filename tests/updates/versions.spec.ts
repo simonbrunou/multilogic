@@ -1,0 +1,171 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
+import { mkdir, rename, symlink } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { expect, test as base, type Page } from '@playwright/test';
+
+const previous = process.env.ML_PREVIOUS_BUILD;
+if (!previous) throw new Error('Set ML_PREVIOUS_BUILD to the previous static build directory.');
+
+function version(dir: string) {
+  return JSON.parse(readFileSync(join(dir, '_app/version.json'), 'utf8')).version as string;
+}
+
+const old = resolve(previous);
+const candidate = resolve('build');
+const data = JSON.parse(readFileSync('tests/compat/saves.json', 'utf8'));
+const sudoku = 'daily:sudoku:2026-12-20';
+const greco = 'daily:grecolatin:2026-12-20';
+const origin = 'http://127.0.0.1:4197';
+
+// Switch only the symlink in the test's own directory. Both tabs and both
+// packages keep the same origin, profile, HTTP cache and localStorage.
+const test = base.extend<{ publish: (dir: string) => Promise<void> }>({
+  publish: async ({ request }, use, info) => {
+    expect(version(candidate)).not.toBe(version(old));
+    const cwd = info.outputPath('site');
+    await mkdir(cwd, { recursive: true });
+    const server = spawn('bun', [resolve('serve.js')], {
+      cwd, env: { ...process.env, HOST: '127.0.0.1', PORT: '4197' }
+    });
+    try {
+      await Promise.race([
+        once(server.stdout, 'data'),
+        once(server, 'exit').then(() => { throw new Error('Test server exited during startup'); })
+      ]);
+      await use(async dir => {
+        await symlink(dir, join(cwd, 'next'));
+        await rename(join(cwd, 'next'), join(cwd, 'build'));
+        const response = await request.get(origin);
+        expect(response.status()).toBe(200);
+        expect(response.headers()['content-type']).toMatch(/^text\/html/);
+        const body = await response.text();
+        expect(body).toMatch(/^<!doctype html>/i);
+        expect(body).toEqual(readFileSync(join(dir, 'index.html'), 'utf8'));
+      });
+    } finally {
+      if (server.exitCode === null) {
+        server.kill();
+        await once(server, 'exit');
+      }
+    }
+  }
+});
+
+async function visibleVersion(page: Page) {
+  return page.evaluate(() => Array.from(document.scripts, s => s.textContent)
+    .join('\n').match(/version: "([^"]+)"/)?.[1]);
+}
+
+async function activated(page: Page, dir: string) {
+  await expect.poll(() => visibleVersion(page)).toBe(version(dir));
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  await expect.poll(() => page.evaluate(async () => (await caches.keys()).filter(k => k.startsWith('ml-cache-'))))
+    .toEqual(['ml-cache-' + version(dir)]);
+  await expect(page.locator('.update')).toHaveCount(0);
+}
+
+async function update(page: Page) {
+  await page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.ready;
+    await registration.update();
+  });
+  await expect(page.locator('.update button')).toBeVisible();
+}
+
+async function saved(page: Page) {
+  return page.evaluate(() => Object.fromEntries(Object.keys(localStorage)
+    .filter(k => k.startsWith('ml:'))
+    .map(k => [k, k === 'ml:lang' ? localStorage[k] : JSON.parse(localStorage[k])])));
+}
+
+async function open(page: Page, type: string) {
+  await page.goto(origin + '/daily/' + type + '#' + type + ':2026-12-20');
+  await expect(page.getByRole('grid')).toBeVisible();
+}
+
+test('first install stays on the page and the next controller reloads it', async ({ page, publish }) => {
+  await publish(candidate);
+  let loads = 0;
+  page.on('load', () => { loads++; });
+  await open(page, 'sudoku');
+  await activated(page, candidate);
+  expect(loads).toBe(1);
+  await publish(old);
+  await update(page);
+  await Promise.all([page.waitForEvent('load'), page.locator('.update button').click()]);
+  await activated(page, old);
+  await expect(page.getByRole('grid')).toBeVisible();
+  expect(loads).toBe(2);
+});
+
+test('two tabs defer an upgrade, accept it and roll back with v3 saves', async ({ page, context, publish }) => {
+  const other = await context.newPage();
+  const tabs = [page, other];
+  await publish(old);
+  for (const tab of tabs) await tab.clock.setFixedTime(new Date('2026-12-20T14:00:00Z'));
+  await page.goto(origin);
+  await activated(page, old);
+  const completed = structuredClone(data[sudoku]);
+  Object.assign(completed.data, {
+    solved: true, recorded: true, difficulty: 'hard',
+    cells: Array.from(completed.data.solution as string, Number), notes: []
+  });
+  const seed = {
+    ['ml:game:' + sudoku]: data[sudoku], ['ml:game:' + greco]: data[greco],
+    'ml:game:play:sudoku': completed,
+    'ml:stats': { 'sudoku:hard': { solved: 1, totalMs: 3765, bestMs: 3765 } },
+    'ml:settings': { theme: 'dark', autoNotes: false, highlightErrors: true }
+  };
+  await page.evaluate(entries => {
+    for (const [k, v] of Object.entries(entries)) localStorage.setItem(k, JSON.stringify(v));
+    localStorage.setItem('ml:lang', 'fr');
+  }, seed);
+  await open(page, 'sudoku');
+  await open(other, 'grecolatin');
+  expect(await saved(page)).toEqual({ ...seed, 'ml:lang': 'fr' });
+  let active = old;
+  for (const next of [candidate, old]) {
+    await publish(next);
+    await update(page);
+    await expect(other.locator('.update button')).toBeVisible();
+    for (const tab of tabs) expect(await visibleVersion(tab)).toBe(version(active));
+
+    // While the worker waits, both live pages keep accepting input.
+    const n = next === candidate ? 4 : 5;
+    await page.locator('[data-cell="' + n + '"]').click();
+    await page.keyboard.press(data[sudoku].data.solution[n]);
+    await other.locator('[data-cell="' + n + '"]').click();
+    await other.locator('.picker-row').first().getByRole('button').first().click();
+    await expect.poll(async () => (await saved(page))['ml:game:' + sudoku].data.cells[n])
+      .toBe(Number(data[sudoku].data.solution[n]));
+    await expect.poll(async () => (await saved(other))['ml:game:' + greco].data.letters[n]).toBe(0);
+    const before = await saved(page);
+    await Promise.all([...tabs.map(tab => tab.waitForEvent('load')), other.locator('.update button').click()]);
+    for (const tab of tabs) {
+      await activated(tab, next);
+      await expect(tab.getByRole('grid')).toBeVisible();
+      await expect(tab.locator('html')).toHaveAttribute('lang', 'fr');
+      await expect(tab.locator('html')).toHaveAttribute('data-theme', 'dark');
+    }
+    await expect(page.locator('[data-cell="' + n + '"]')).toContainText(data[sudoku].data.solution[n]);
+    await expect(other.locator('[data-cell="' + n + '"] .letter-token')).toHaveText('A');
+    expect(await saved(page)).toEqual(before);
+    await context.setOffline(true);
+    try {
+      const probe = await context.newPage();
+      await probe.goto(origin + '/play/sudoku');
+      await expect(probe.locator('.solved')).toBeVisible();
+      expect(await visibleVersion(probe)).toBe(version(next));
+      expect(await saved(probe)).toEqual(before);
+      await open(probe, 'kakuro');
+      await expect.poll(async () => (await saved(probe))['ml:game:daily:kakuro:2026-12-20']?.data.instance)
+        .toBe(data['daily:kakuro:2026-12-20'].data.instance);
+      await probe.close();
+    } finally {
+      await context.setOffline(false);
+    }
+    active = next;
+  }
+});
