@@ -100,20 +100,28 @@ test('first install stays on the page and the next controller reloads it', async
   expect(loads).toBe(2);
 });
 
-for (const failure of ['missing', 'corrupt']) {
-  test('a ' + failure + ' module leaves the previous build available offline', async ({ page, context, publish }, info) => {
-    const incomplete = info.outputPath('incomplete');
-    let modulePath = '';
-    await cp(candidate, incomplete, {
-      recursive: true, filter: (from, to) => {
-        if (/\.wasm\.(gz|br)$/.test(from)) return false;
-        if (!from.endsWith('.wasm')) return true;
-        modulePath = to;
-        return false;
-      }
-    });
-    expect(modulePath).toBeTruthy();
-    if (failure === 'corrupt') await writeFile(modulePath, '<!doctype html>');
+const failures = ['missing', 'corrupt', 'empty'] as const;
+
+async function breakModule(incomplete: string, failure: typeof failures[number]) {
+  let modulePath = '';
+  await cp(candidate, incomplete, {
+    recursive: true, filter: (from, to) => {
+      if (/\.wasm\.(gz|br)$/.test(from)) return false;
+      if (!from.endsWith('.wasm')) return true;
+      modulePath = to;
+      return false;
+    }
+  });
+  expect(modulePath).toBeTruthy();
+  if (failure === 'corrupt') await writeFile(modulePath, '<!doctype html>');
+  // A valid Wasm module with no game exports.
+  if (failure === 'empty') await writeFile(modulePath, new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));
+  return incomplete;
+}
+
+for (const failure of failures) {
+  test(failure + ' module keeps the previous build offline and allows a repaired update', async ({ page, context, publish }, info) => {
+    const incomplete = await breakModule(info.outputPath('incomplete'), failure);
     await publish(old);
     await page.goto(origin);
     await activated(page, old);
@@ -136,8 +144,32 @@ for (const failure of ['missing', 'corrupt']) {
     await context.setOffline(true);
     await open(page, 'sudoku');
     expect(await visibleVersion(page)).toBe(version(old));
+    await context.setOffline(false);
+    await publish(candidate);
+    await update(page);
+    await Promise.all([page.waitForEvent('load'), page.locator('.update button').click()]);
+    await activated(page, candidate);
+    await context.setOffline(true);
+    await open(page, 'grecolatin');
+    expect(await visibleVersion(page)).toBe(version(candidate));
   });
 }
+
+test.describe('first load without an installed worker', () => {
+  test.use({ serviceWorkers: 'block' });
+  for (const failure of failures) {
+    test(failure + ' module recovers on Reload after the same URL is repaired', async ({ page, publish }, info) => {
+      await publish(await breakModule(info.outputPath('incomplete'), failure));
+      await page.goto(origin + '/daily/sudoku#sudoku:2026-12-20');
+      const reload = page.getByRole('button', { name: 'Reload', exact: true });
+      await expect(reload).toBeVisible();
+      await publish(candidate);
+      await reload.click();
+      await expect(page.getByRole('grid')).toBeVisible();
+      expect((await saved(page))['ml:game:' + sudoku].data.instance).toBe(data[sudoku].data.instance);
+    });
+  }
+});
 
 test('two tabs defer an upgrade, accept it and roll back with v3 saves', async ({ page, context, publish }) => {
   const other = await context.newPage();

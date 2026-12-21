@@ -8,6 +8,7 @@
 import { version } from '$app/env';
 import { assets, immutable, prerendered } from '$app/manifest';
 import { self as sw } from '$app/service-worker';
+import { checkGame } from '../bridge/bind';
 
 const CACHE = `ml-cache-${version}`;
 // Manifest paths are relative to the base path (none here: the app is served from the root).
@@ -16,13 +17,17 @@ const PRECACHE = [...new Set([...immutable, ...assets, ...prerendered].map(({ pa
 async function install() {
   const cache = await caches.open(CACHE);
   try {
-    await cache.addAll(PRECACHE);
+    // A failed installation can leave bad bytes in the HTTP cache even
+    // after we delete the new service worker cache.
+    await cache.addAll(PRECACHE.map(path =>
+      path.endsWith('.wasm') ? new Request(path, { cache: 'reload' }) : path
+    ));
     for (const path of PRECACHE.filter(url => url.endsWith('.wasm'))) {
       const file = await cache.match(path);
-      if (file?.headers.get('content-type') !== 'application/wasm' ||
-          !WebAssembly.validate(await file.arrayBuffer())) {
+      if (file?.headers.get('content-type') !== 'application/wasm') {
         throw new Error('Invalid cached game module');
       }
+      checkGame(await WebAssembly.compile(await file.arrayBuffer()));
     }
   } catch (error) {
     await caches.delete(CACHE);

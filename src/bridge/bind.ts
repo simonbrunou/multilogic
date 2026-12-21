@@ -5,6 +5,17 @@ interface GameExports extends WebAssembly.Exports {
   result(): number;
 }
 
+/** An empty Wasm module compiles too. Check the exports the game calls. */
+export function checkGame(module: WebAssembly.Module) {
+  const exports = WebAssembly.Module.exports(module);
+  for (const name of ['memory', 'reserve', 'execute', 'result']) {
+    const kind = name === 'memory' ? 'memory' : 'function';
+    if (!exports.some(item => item.name === name && item.kind === kind)) {
+      throw new Error('Missing game export: ' + name);
+    }
+  }
+}
+
 export function bind(instance: WebAssembly.Instance) {
   const wasm = instance.exports as GameExports;
   const encoder = new TextEncoder();
