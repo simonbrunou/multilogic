@@ -20,7 +20,9 @@ For a native worker request run `echo '{"op":"generate","args":["sudoku","medium
 | Yakuso | Each digit owns one row and appears as many times as its value. Match the shown column totals. | A cross marks a zero. Completing a row locks its remaining blanks. Reopening it frees the automatic crosses. |
 | Greco-Latin | Each row and column uses every digit and letter once. Each pair occurs once on the board. | A clue can fix just one half. Only complete pairs count toward the score. A full board still needs to be valid. |
 
-Numeric hints select a cell when a hint exists. Greco-Latin hints can fill a dimension and can be undone. Numeric grids support notes, undo and redo. An edit after undo starts a new history. Resuming a save starts with empty history.
+Numeric hints select a cell when a hint exists. Greco-Latin hints can fill a dimension and can be undone. Numeric grids support notes, undo and redo. An edit after undo discards the redo history. Resuming a save starts with empty history.
+
+On an unfinished numeric board, changing difficulty asks for confirmation if the player has entered a digit, a manual cross or a note. Automatic crosses from Yakuso clues do not count as player edits. Turning off error highlighting hides conflict colors on numeric grids. It does not change the solution.
 
 ## Across visits
 

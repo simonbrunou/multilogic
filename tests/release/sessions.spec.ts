@@ -132,6 +132,28 @@ test('a replaced free play board survives edits and navigation in the old tab', 
   expect(await wins(page, 'expert')).toBe(0);
 });
 
+test('only player edits require confirmation before changing Yakuso difficulty', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-20T00:15:00Z'));
+  await page.addInitScript(() => { Math.random = () => 0.49282174; });
+  await page.goto('/play/yakuso');
+  const bands = page.locator('.diffs button');
+  await bands.nth(2).click();
+  await expect.poll(async () => (await board(page, 'play:yakuso')).difficulty).toBe('hard');
+  await expect(page.locator('.auto-zero')).toHaveCount(5);
+  const input = page.getByRole('grid').locator('button').first();
+  await input.click();
+  await page.keyboard.press('0');
+  await bands.last().click();
+  const confirm = page.getByRole('alertdialog');
+  await expect(confirm).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: /undo/i }).click();
+  await expect(input.locator('.zero')).toHaveCount(0);
+  await bands.last().click();
+  await expect(confirm).toHaveCount(0);
+  await expect.poll(async () => (await board(page, 'play:yakuso')).difficulty).toBe('expert');
+});
+
 test('a blocked worker constructor uses the bundled board', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(window, 'Worker', { value: class { constructor() { throw new Error('blocked'); } } });

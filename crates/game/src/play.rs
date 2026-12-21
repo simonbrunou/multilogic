@@ -233,11 +233,10 @@ pub fn apply(
     let conflicts = conflicts::conflicts(puzzle, &history.cells);
     let solved = board.solved(&history.cells, solution);
     let fixed: Vec<_> = board.initial.iter().map(Option::is_some).collect();
-    let progress = history
-        .cells
-        .iter()
-        .zip(&fixed)
-        .any(|(cell, &given)| (!given && cell.0 != 0) || !cell.1.is_empty());
+    let progress =
+        history.cells.iter().zip(&fixed).any(|(cell, &given)| {
+            (!given && !matches!(cell.0, 0 | AUTO_ZERO)) || !cell.1.is_empty()
+        });
     Ok(View {
         history,
         fixed,
@@ -254,6 +253,29 @@ pub fn apply(
 mod tests {
     use super::*;
     use crate::{Rng, sudoku};
+
+    #[test]
+    fn only_a_players_digits_crosses_or_notes_count_as_progress() {
+        let puzzle = Instance::Yakuso(crate::yakuso::Instance {
+            rows: 2,
+            cols: 3,
+            clues: vec![Some(1), None, None, None, None, None],
+            totals: vec![Some(1), Some(2), Some(2)],
+        });
+        let play = |state, action| apply(&puzzle, &[1, 0, 0, 0, 2, 2], state, action).unwrap();
+        let start = play(None, Action::Start);
+        assert_eq!(start.history.cells[1].0, AUTO_ZERO);
+        assert!(!start.progress);
+        for action in [
+            Action::Input { index: 3, value: 0 },
+            Action::Input { index: 4, value: 2 },
+            Action::Note { index: 4, value: 2 },
+        ] {
+            let edited = play(None, action);
+            assert!(edited.progress);
+            assert!(!play(Some(edited.history), Action::Undo).progress);
+        }
+    }
 
     #[test]
     fn solve_the_last_cell_and_resume_without_history() {
