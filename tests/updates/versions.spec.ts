@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { cp, mkdir, rename, symlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { expect, test as base, type Page } from '@playwright/test';
@@ -99,6 +99,54 @@ test('first install stays on the page and the next controller reloads it', async
   await expect(page.getByRole('grid')).toBeVisible();
   expect(loads).toBe(2);
 });
+
+// The pre-Wasm client captured its initial controller only once. If it
+// installed the site itself, accepting an update can leave the button disabled.
+const legacy = !readdirSync(old, { recursive: true, encoding: 'utf8' }).some(path => path.endsWith('.wasm'));
+
+for (const entry of ['shared link', 'daily list']) {
+  test('a first-install tab keeps its daily offline after updating via the ' + entry, async ({ page, context, publish }) => {
+    await publish(old);
+    let loads = 0;
+    page.on('load', () => { loads++; });
+    await page.clock.setFixedTime(new Date('2026-12-20T14:00:00Z'));
+    if (entry === 'shared link') {
+      await open(page, 'sudoku');
+    } else {
+      await page.goto(origin + '/daily');
+      await activated(page, old);
+      await page.locator('a[href="/daily/sudoku"]').click();
+    }
+    await activated(page, old);
+    const link = origin + '/daily/sudoku' + (entry === 'shared link' ? '#sudoku:2026-12-20' : '');
+    await expect(page).toHaveURL(link);
+    const cell = page.locator('[data-cell="0"]');
+    await cell.click();
+    await page.keyboard.press('8');
+    await expect.poll(async () => (await saved(page))['ml:game:' + sudoku].data.cells[0]).toBe(8);
+    const before = await saved(page);
+    await publish(candidate);
+    await update(page);
+    expect(loads).toBe(1);
+    await context.setOffline(true);
+    const button = page.locator('.update button');
+    if (legacy) {
+      await button.click();
+      await expect.poll(() => page.evaluate(() => caches.keys())).toEqual(['ml-cache-' + version(candidate)]);
+      if (await visibleVersion(page) === version(old)) {
+        await expect(button).toBeDisabled();
+        await page.reload();
+      }
+    } else {
+      await Promise.all([page.waitForEvent('load'), button.click()]);
+    }
+    await activated(page, candidate);
+    await expect(page).toHaveURL(link);
+    await expect(cell).toHaveText('8');
+    expect(await saved(page)).toEqual(before);
+    expect(loads).toBe(2);
+  });
+}
 
 const failures = ['missing', 'corrupt', 'empty'] as const;
 

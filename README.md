@@ -2,6 +2,8 @@
 
 Play Sudoku, Tectonic, Kakuro, Greco-Latin and Yakuso in a browser. Choose a difficulty or share the daily puzzle for a UTC date. The app saves progress on the device and caches the current release for offline play.
 
+If the update button stays disabled in an older tab after you accept the update, reload that tab once. Keep the same URL to return to the same daily. Leave the site's saved data in place.
+
 The [Rust game](crates/game/src/) runs natively in tests and as WebAssembly in the browser. SvelteKit renders the boards and handles browser events. A worker generates puzzles. Read [why the game and browser are separate](docs/adr/0002-rust-game.md) and [what a shared link preserves](docs/adr/0001-board-identity.md).
 
 ## Develop
