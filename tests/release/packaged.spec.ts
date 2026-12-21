@@ -240,3 +240,23 @@ test.describe('puzzle lists', () => {
     await expect(page.getByRole('grid')).toBeVisible();
   });
 });
+
+test('Brotli, gzip and uncompressed responses decode to the same module', async ({ request, page }) => {
+  const response = page.waitForResponse(r => r.url().endsWith('.wasm'));
+  await page.goto('/daily/sudoku#sudoku:2026-12-20');
+  const url = (await response).url();
+  const get = (value: string) => request.get(url, { headers: { 'Accept-Encoding': value } });
+  const original = await get('identity');
+  expect(original.status()).toBe(200);
+  expect(original.headers()['content-encoding']).toBeUndefined();
+  const bytes = await original.body();
+  expect(WebAssembly.validate(new Uint8Array(bytes))).toBe(true);
+  for (const [accept, encoding] of [['br, gzip', 'br'], ['gzip, br;q=0', 'gzip'], ['br;q=0, gzip;q=0', undefined]] as const) {
+    const file = await get(accept);
+    expect(file.status()).toBe(200);
+    expect(file.headers()['content-type']).toMatch(/^application\/wasm/);
+    expect(file.headers().vary).toMatch(/accept-encoding/i);
+    expect(file.headers()['content-encoding']).toBe(encoding);
+    expect((await file.body()).equals(bytes)).toBe(true);
+  }
+});

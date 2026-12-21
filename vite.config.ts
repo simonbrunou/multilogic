@@ -8,7 +8,7 @@ export default defineConfig({
 	plugins: [
 		sveltekit({
 			preprocess: vitePreprocess(),
-			adapter: adapter({ fallback: 'index.html' }),
+			adapter: adapter({ fallback: 'index.html', precompress: true }),
 			// Content-Security-Policy. `hash` mode lets SvelteKit fingerprint its inline bootstrap
 			// script at build time, so `script-src 'self'` works without `'unsafe-inline'`. Emitted
 			// as a <meta> tag into every prerendered page (incl. the SPA fallback). `frame-ancestors`

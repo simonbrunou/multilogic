@@ -47,6 +47,18 @@ async function fileAt(p) {
   return null;
 }
 
+// Prefer precompressed files for the encodings browsers offer at full quality.
+// An earlier build used in a rollback might have only the original file.
+async function representation(file, accept = '') {
+  const encodings = accept.toLowerCase().split(',').map(token => token.trim());
+  for (const [encoding, suffix] of [['br', '.br'], ['gzip', '.gz']]) {
+    if (encodings.includes(encoding) && await fileAt(file + suffix)) {
+      return { file: file + suffix, encoding };
+    }
+  }
+  return { file };
+}
+
 const server = createServer(async (req, res) => {
   try {
     const path = decodeURIComponent((req.url || '/').split('?')[0]);
@@ -65,13 +77,16 @@ const server = createServer(async (req, res) => {
       resolved = join(ROOT, 'index.html');
     }
 
-    const data = await readFile(resolved);
+    const { file, encoding } = await representation(resolved, req.headers['accept-encoding']);
+    const data = await readFile(file);
     const ext = extname(resolved);
     // Hashed build assets are immutable; HTML should not be cached hard.
     const immutable = resolved.includes('/_app/immutable/');
     res.writeHead(200, {
       'content-type': MIME[ext] || 'application/octet-stream',
       'cache-control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+      'vary': 'Accept-Encoding',
+      ...(encoding ? { 'content-encoding': encoding } : {}),
       ...SECURITY_HEADERS
     });
     res.end(data);

@@ -106,6 +106,7 @@ for (const failure of ['missing', 'corrupt']) {
     let modulePath = '';
     await cp(candidate, incomplete, {
       recursive: true, filter: (from, to) => {
+        if (/\.wasm\.(gz|br)$/.test(from)) return false;
         if (!from.endsWith('.wasm')) return true;
         modulePath = to;
         return false;
