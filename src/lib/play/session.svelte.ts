@@ -49,7 +49,8 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
         const elapsedMs = Math.max(save.elapsedMs, store.elapsedNow());
         store.restore({ ...save, elapsedMs });
         solved = save.solved;
-      });
+        return elapsedMs;
+      }, ms => store.advanceClock(ms));
     } catch { /* An invalid save from another tab does not replace this game. */ }
   }
 

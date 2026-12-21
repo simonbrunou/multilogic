@@ -12,6 +12,10 @@ export class Clock {
     return Math.max(this.elapsedMs, Date.now() - this.startedAt);
   }
 
+  advanceClock(ms: number): void {
+    if (this.timer !== null && ms > this.elapsedNow()) this.startTimer(ms, this.hintsUsed);
+  }
+
   protected startTimer(elapsedMs = 0, hintsUsed = 0): void {
     this.stopTimer();
     this.elapsedMs = elapsedMs;

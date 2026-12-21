@@ -44,6 +44,37 @@ for (const type of ['sudoku', 'tectonic', 'kakuro', 'yakuso'] as const) {
   });
 }
 
+test('a shared time advances the live clock without clearing Greco-Latin undo or restarting a stopped clock', () => {
+  vi.useFakeTimers();
+  const save = saves['daily:grecolatin:2026-12-20'].data as SavedGreco;
+  const store = new GrecoStore();
+  try {
+    store.loadBoard({ type: 'grecolatin', instance: save.instance, solution: '' });
+    store.restore(save);
+    store.select(0);
+    store.setLetter(0);
+    expect(store.canUndo).toBe(true);
+    store.advanceClock(30000);
+    expect(store.hintsUsed).toBe(save.hintsUsed);
+    expect(store.elapsedMs).toBe(30000);
+    vi.advanceTimersByTime(180);
+    store.advanceClock(30100);
+    expect(store.elapsedNow()).toBe(30180);
+    store.undo();
+    expect(store.letters).toEqual(save.letters);
+    expect(store.digits).toEqual(save.digits);
+    vi.advanceTimersByTime(70);
+    expect(store.elapsedMs).toBe(30250);
+    store.stopTimer();
+    store.advanceClock(40000);
+    vi.advanceTimersByTime(1000);
+    expect(store.elapsedMs).toBe(30250);
+  } finally {
+    store.stopTimer();
+    vi.useRealTimers();
+  }
+});
+
 test('Greco-Latin replaces local edits with both saved dimensions and the hint count', () => {
   const save = saves['daily:grecolatin:2026-12-20'].data as SavedGreco;
   const board: Board = { type: 'grecolatin', instance: save.instance, solution: '' };

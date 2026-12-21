@@ -46,6 +46,8 @@ for (const type of ['sudoku', 'grecolatin']) {
     else await later.locator('.sym-btn').first().click();
     await expect(type === 'sudoku' ? cell : cell.locator('.digit-token')).toHaveText('1');
     await expect(page.getByRole('timer')).toContainText('0:30');
+    await expect(later.getByRole('timer')).toContainText('0:30');
+    expect((await board(page, slot)).elapsedMs).toBe(30000);
 
     if (type === 'sudoku') await page.keyboard.press('2');
     else await page.locator('.sym-btn').nth(1).click();
@@ -63,6 +65,39 @@ for (const type of ['sudoku', 'grecolatin']) {
     await expect(page.getByRole('timer')).toContainText('0:30');
   });
 }
+
+test('a clock correction survives reload and keeps undo and the winning time in the editing tab', async ({ context, page }) => {
+  const slot = 'daily:sudoku:' + date;
+  const url = '/daily/sudoku#sudoku:' + date;
+  await page.clock.setFixedTime(new Date(date + 'T12:00:00Z'));
+  await nearlyFinished(page, slot, 'daily', 0);
+  await page.goto(url);
+  const cell = page.locator('[data-cell="0"]');
+  await cell.click();
+  await page.clock.setFixedTime(new Date(date + 'T12:00:30Z'));
+  await expect(page.getByRole('timer')).toContainText('0:30');
+
+  const editor = await context.newPage();
+  await editor.goto(url);
+  const edited = editor.locator('[data-cell="0"]');
+  await edited.click();
+  await expect(editor.getByRole('timer')).toContainText('0:00');
+  await editor.keyboard.press('1');
+  await expect(cell).toHaveText('1');
+  await page.reload();
+  await expect(cell).toHaveText('1');
+  await expect(page.getByRole('timer')).toContainText('0:30');
+  await expect(editor.getByRole('timer')).toContainText('0:30');
+  await editor.getByRole('button', { name: 'Undo' }).click();
+  await expect(edited).toHaveText('');
+  await expect(cell).toHaveText('');
+  await editor.keyboard.press(original.solution[0]);
+  await expect(editor.locator('.solved')).toBeVisible();
+  await editor.reload();
+  await expect(editor.locator('.solved')).toBeVisible();
+  const stats = await editor.evaluate(() => JSON.parse(localStorage.getItem('ml:stats')!)['sudoku:daily']);
+  expect(stats).toEqual({ solved: 1, totalMs: 30000, bestMs: 30000 });
+});
 
 test('a failed Greco-Latin hint in another tab keeps both halves and the latest move', async ({ context, page }) => {
   const slot = 'daily:grecolatin:2026-12-17';

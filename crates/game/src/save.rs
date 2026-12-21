@@ -73,6 +73,13 @@ pub struct Save {
     pub recorded: bool,
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Update {
+    Progress,
+    Clock,
+}
+
 impl Save {
     /// Check the version 3 payload. The play modules validate each clue and
     /// the size of the restored board against its deserialized instance.
@@ -110,6 +117,16 @@ impl Save {
             && self.same_board(latest)
             && !self.same_play(latest)
     }
+
+    pub fn update_from(&self, latest: &Self) -> Option<Update> {
+        if self.can_follow(latest) {
+            Some(Update::Progress)
+        } else if !self.solved && latest.elapsed_ms > self.elapsed_ms && self.same_play(latest) {
+            Some(Update::Clock)
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -124,6 +141,7 @@ pub enum Reason {
     New,
     Edit,
     Leave,
+    Clock,
 }
 
 #[derive(Deserialize, Debug)]
@@ -142,6 +160,11 @@ impl Checkpoint {
             mut next,
             reason,
         } = self;
+        // A clock correction can wait behind a second edit that this tab
+        // has already received. Never copy the first edit back over it.
+        if reason == Reason::Clock && (next.solved || !stored.as_ref()?.same_play(&next)) {
+            return None;
+        }
         // Never overwrite progress this tab did not see, or recreate a slot
         // pruned elsewhere. A different elapsed time alone is safe to merge.
         match (&seen, &stored) {
@@ -254,6 +277,28 @@ mod tests {
         let saved = write(&start, &later, edit, Reason::Edit).unwrap();
         assert_eq!(saved.save.elapsed_ms, later.elapsed_ms);
         assert!(start.can_follow(&saved.save));
+    }
+
+    #[test]
+    fn clock_corrections_only_extend_the_same_unfinished_position() {
+        let start = game();
+        let mut later = start.clone();
+        later.elapsed_ms = 30000;
+        let saved = write(&start, &start, later.clone(), Reason::Clock).unwrap();
+        assert!(!saved.count);
+        assert_eq!(saved.save, later);
+        assert_eq!(start.update_from(&later), Some(Update::Clock));
+        assert_eq!(later.update_from(&start), None);
+        assert!(write(&later, &later, start.clone(), Reason::Clock).is_none());
+        let mut edited = start.clone();
+        edited.hints_used += 1;
+        assert_eq!(start.update_from(&edited), Some(Update::Progress));
+        assert!(write(&edited, &edited, later.clone(), Reason::Clock).is_none());
+        let mut finished = start;
+        finished.solved = true;
+        later.solved = true;
+        assert_eq!(finished.update_from(&later), None);
+        assert!(write(&finished, &finished, later, Reason::Clock).is_none());
     }
 
     #[test]

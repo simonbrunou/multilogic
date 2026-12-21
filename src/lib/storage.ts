@@ -108,7 +108,7 @@ export function createStorage(backend: StorageLike) {
     let seen = latest();
     let pending = 0;
 
-    function commit(next: Snapshot, reason: Reason): Snapshot | null {
+    function commit(next: Snapshot, reason: Reason | 'clock'): Snapshot | null {
       const stored = latest();
       const change = call<Write | null>('checkpoint', { seen, stored, next, reason });
       if (!change) return stored;
@@ -122,14 +122,26 @@ export function createStorage(backend: StorageLike) {
       key: 'ml:game:' + slot,
       get saved() { return seen; },
       refresh() { seen = latest(); return seen; },
-      follow(restore: (snapshot: Snapshot) => void) {
+      follow(restore: (snapshot: Snapshot) => number | void, advanceClock?: (ms: number) => void) {
         // A queued edit still belongs to the board that produced it. Advance
         // the snapshot only after the last write and a successful restore.
         if (pending || !seen) return;
         const saved = latest();
-        if (!saved || !call<boolean>('follow', [seen, saved])) return;
-        restore(saved);
+        if (!saved) return;
+        const update = call<'progress' | 'clock' | null>('follow', [seen, saved]);
+        if (!update) return;
+        if (update === 'clock') {
+          advanceClock?.(saved.elapsedMs);
+          seen = saved;
+          return;
+        }
+        const elapsedMs = restore(saved);
         seen = saved;
+        // Share the longer time without blocking newer moves while waiting
+        // for the lock. Rust rejects this write if the position has changed.
+        if (elapsedMs !== undefined && elapsedMs > saved.elapsedMs) {
+          void writeBeforeExit(() => commit({ ...saved, elapsedMs }, 'clock'));
+        }
       },
       async persist(next: Snapshot, reason: Reason) {
         pending++;

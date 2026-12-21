@@ -140,6 +140,49 @@ it('waits for queued edits before loading a save from another tab', async () => 
   expect(storage.loadGame(sudoku)).toEqual(updated);
 });
 
+it('sends one clock correction without restoring the same move or echoing the time', async () => {
+  const storage = memory();
+  storage.saveGame(sudoku, start);
+  const earlier = storage.open(sudoku, 'sudoku', true);
+  const editor = storage.open(sudoku, 'sudoku', true);
+  const move = { ...start, notes: [] };
+  await editor.persist(move, 'edit');
+  const request = vi.fn(async (_key: string, commit: () => void) => commit());
+  vi.stubGlobal('navigator', { locks: { request } });
+  const restore = vi.fn(() => 30000);
+  const clock = vi.fn();
+  earlier.follow(restore, clock);
+  expect(restore).toHaveBeenCalledExactlyOnceWith(move);
+  expect(storage.loadGame(sudoku)).toEqual({ ...move, elapsedMs: 30000 });
+  editor.follow(restore, clock);
+  editor.follow(restore, clock);
+  expect(clock).toHaveBeenCalledExactlyOnceWith(30000);
+  expect(restore).toHaveBeenCalledOnce();
+  expect(request).toHaveBeenCalledOnce();
+});
+
+it('a delayed clock correction cannot replace a move received while waiting for the lock', async () => {
+  const storage = memory();
+  storage.saveGame(sudoku, start);
+  const earlier = storage.open(sudoku, 'sudoku', true);
+  let release!: () => void;
+  const lock = new Promise<void>(resolve => { release = resolve; });
+  const request = vi.fn((_key: string, commit: () => void) => lock.then(commit));
+  vi.stubGlobal('navigator', { locks: { request } });
+  storage.saveGame(sudoku, { ...start, notes: [] });
+  earlier.follow(() => 30000);
+  expect(request).toHaveBeenCalledOnce();
+  const newest = { ...start, hintsUsed: start.hintsUsed + 1, elapsedMs: 40000 };
+  storage.saveGame(sudoku, newest);
+  const restore = vi.fn();
+  earlier.follow(restore);
+  expect(restore).toHaveBeenCalledExactlyOnceWith(newest);
+  release();
+  await request.mock.results[0].value;
+  expect(storage.loadGame(sudoku)).toEqual(newest);
+  expect(earlier.saved).toEqual(newest);
+});
+
 it('denied reads and writes leave the game playable and keep statistics unchanged', async () => {
   const denied = () => { throw new DOMException('disabled', 'SecurityError'); };
   vi.stubGlobal('localStorage', { getItem: denied, setItem: denied, removeItem: denied });
