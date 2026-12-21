@@ -117,3 +117,20 @@ test('a full set of French pencil marks fits a narrow Sudoku cell', async ({ pag
   );
   expect(fits).toBe(true);
 });
+
+for (const [language, wall, across, down, both] of [
+  ['en', 'block', 'clue: across 5', 'clue: down 26', 'clue: across 13, down 14'],
+  ['fr', 'case noire', 'indice : horizontal 5', 'indice : vertical 26', 'indice : horizontal 13, vertical 14']
+]) {
+  test('Kakuro labels horizontal and vertical sums in ' + language, async ({ page }) => {
+    await page.addInitScript(lang => localStorage.setItem('ml:lang', lang), language);
+    await page.goto('/daily/kakuro#kakuro:2026-01-08');
+    const grid = page.getByRole('grid');
+    const clue = (name: string) => grid.getByRole('gridcell', { name, exact: true });
+    await expect(clue(both).locator('text')).toHaveText(['13', '14']);
+    await expect(clue(across).locator('text')).toHaveText(['5']);
+    await expect(clue(down).locator('text')).toHaveText(['26']);
+    await expect(clue(wall).first()).toBeVisible();
+    await expect(clue(wall).locator('svg')).toHaveCount(0);
+  });
+}

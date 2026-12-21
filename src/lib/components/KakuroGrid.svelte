@@ -23,9 +23,6 @@
 
   const cells = $derived(cellView(game, game.instance.width, tick));
 
-  function getClue(i: number): KakuroClue | null {
-    return game.instance.clues[i] as KakuroClue | null;
-  }
   const clueLabel = (clue: KakuroClue | null) =>
     t('aria.clue', {
       right: clue?.right !== undefined ? String(clue.right) : '',
@@ -36,6 +33,22 @@
   const tabStop = $derived(selected ?? firstWhite);
 </script>
 
+{#snippet clueCell(clue: KakuroClue | null)}
+  <div class="cell black" role="gridcell" aria-label={clueLabel(clue)}>
+    {#if clue && (clue.down !== undefined || clue.right !== undefined)}
+      <svg class="clue-svg" viewBox="0 0 100 100" preserveAspectRatio="none">
+        <line x1="0" y1="0" x2="100" y2="100" class="clue-line" stroke-width="2" />
+        {#if clue.right !== undefined}
+          <text x="72" y="38" text-anchor="middle" class="clue-text">{clue.right}</text>
+        {/if}
+        {#if clue.down !== undefined}
+          <text x="28" y="82" text-anchor="middle" class="clue-text">{clue.down}</text>
+        {/if}
+      </svg>
+    {/if}
+  </div>
+{/snippet}
+
 <div
   class="grid"
   role="grid"
@@ -45,20 +58,7 @@
 >
   {#each cells as cell, i (i)}
     {#if game.instance.black[i]}
-      {const clue = $derived(getClue(i))}
-      <div class="cell black" role="gridcell" aria-label={clueLabel(clue)}>
-        {#if clue && (clue.down !== undefined || clue.right !== undefined)}
-          <svg class="clue-svg" viewBox="0 0 100 100" preserveAspectRatio="none">
-            <line x1="0" y1="0" x2="100" y2="100" class="clue-line" stroke-width="2" />
-            {#if clue.right !== undefined}
-              <text x="72" y="38" text-anchor="middle" class="clue-text">{clue.right}</text>
-            {/if}
-            {#if clue.down !== undefined}
-              <text x="28" y="82" text-anchor="middle" class="clue-text">{clue.down}</text>
-            {/if}
-          </svg>
-        {/if}
-      </div>
+      {@render clueCell(game.instance.clues[i])}
     {:else}
       <button
         class={['cell white', { selected: selected === i, conflict: highlightErrors && conflicts.has(i) }]}
