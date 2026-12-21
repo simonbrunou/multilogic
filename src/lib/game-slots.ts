@@ -7,16 +7,17 @@ export interface StorageLike {
   removeItem(key: string): void;
 }
 
-export function readJson<T>(backend: StorageLike, key: string): T | null {
-  try {
-    const raw = backend.getItem(key);
-    return raw === null ? null : JSON.parse(raw);
-  } catch { return null; }
+// A writer must distinguish an unreadable key from a missing or invalid value.
+export function readJson<T>(backend: StorageLike, key: string): T | null | undefined {
+  let raw: string | null;
+  try { raw = backend.getItem(key); } catch { return undefined; }
+  try { return raw === null ? null : JSON.parse(raw); } catch { return null; }
 }
 
-export function loadSlot<T>(backend: StorageLike, slot: string): T | null {
+export function loadSlot<T>(backend: StorageLike, slot: string): T | null | undefined {
   const env = readJson<{ version: number; data: T }>(backend, 'ml:game:' + slot);
-  return env?.version === SCHEMA_VERSION ? env.data : null;
+  if (env === undefined) return undefined;
+  return env?.version === SCHEMA_VERSION ? env.data ?? null : null;
 }
 
 export function todayISO(date: Date): string {

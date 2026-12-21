@@ -38,10 +38,12 @@ impl Instance {
                 rectangle(p.width, p.height)
                     && p.regions.len() == p.width * p.height
                     && p.givens.len() == p.regions.len()
-                    && p.givens.iter().all(|&d| d <= 5)
-                    && crate::tectonic::groups(&p.regions)
-                        .values()
-                        .all(|group| group.len() <= 5)
+                    && crate::tectonic::groups(&p.regions).values().all(|group| {
+                        group.len() <= 5
+                            && group
+                                .iter()
+                                .all(|&i| usize::from(p.givens[i]) <= group.len())
+                    })
             }
             Self::Kakuro(p) => {
                 rectangle(p.width, p.height)

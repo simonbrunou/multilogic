@@ -25,13 +25,6 @@ impl Zero<'_> {
         matches!(self, Self::Cross(_)) && value == MARKED_ZERO
     }
 
-    pub fn minimum_saved(self) -> i16 {
-        match self {
-            Self::Cross(_) => AUTO_ZERO,
-            _ => 0,
-        }
-    }
-
     pub fn reconcile(self, cells: &mut [Cell]) {
         if let Self::Cross(p) = self {
             reconcile(p, cells);

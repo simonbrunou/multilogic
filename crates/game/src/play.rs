@@ -95,14 +95,28 @@ impl<'a> Board<'a> {
         cells
     }
 
+    fn accepts(&self, i: usize, value: i16) -> bool {
+        self.zero.accepts_mark(value)
+            || self
+                .puzzle
+                .invalid(Move {
+                    index: i as i32,
+                    value,
+                })
+                .is_none()
+    }
+
     fn check_cells(&self, values: &[i16]) -> Result<(), String> {
         if values.len() != self.initial.len() {
             return Err("invalid cell count".into());
         }
         for (i, &v) in values.iter().enumerate() {
-            if self.initial[i].is_some_and(|given| i16::from(given) != v)
-                || !(self.zero.minimum_saved()..=self.max_digit as i16).contains(&v)
-            {
+            let valid = match self.initial[i] {
+                Some(given) => i16::from(given) == v,
+                None if v == AUTO_ZERO => matches!(self.zero, Zero::Cross(_)),
+                None => self.accepts(i, v),
+            };
+            if !valid {
                 return Err("invalid saved cell".into());
             }
         }
@@ -150,15 +164,7 @@ impl<'a> Board<'a> {
                 marks.push(value);
             }
         } else {
-            if !self.zero.accepts_mark(value)
-                && self
-                    .puzzle
-                    .invalid(Move {
-                        index: i as i32,
-                        value,
-                    })
-                    .is_some()
-            {
+            if !self.accepts(i, value) {
                 return false;
             }
             next[i] = Cell(value, Vec::new());
@@ -294,6 +300,31 @@ mod tests {
             },
         );
         assert!(restored.solved && !restored.history.can_undo());
+    }
+
+    #[test]
+    fn tectonic_restore_uses_the_same_region_limit_as_input() {
+        let mut board = crate::tectonic::Instance {
+            width: 5,
+            height: 1,
+            regions: vec![0, 0, 1, 1, 1],
+            givens: vec![0; 5],
+        };
+        let puzzle = Instance::Tectonic(board.clone());
+        let solution = [1, 2, 1, 3, 2];
+        for (index, value, allowed) in [(0, 2, true), (3, 3, true), (0, 3, false)] {
+            let input = apply(&puzzle, &solution, None, Action::Input { index, value }).unwrap();
+            assert_eq!(input.accepted, allowed);
+            let mut cells = vec![0; 5];
+            cells[index] = value;
+            let restore = Action::Restore {
+                cells,
+                notes: vec![],
+            };
+            assert_eq!(apply(&puzzle, &solution, None, restore).is_ok(), allowed);
+        }
+        board.givens[0] = 3;
+        assert!(Instance::Tectonic(board).check().is_err());
     }
 
     #[test]

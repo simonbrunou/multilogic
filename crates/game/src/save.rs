@@ -408,6 +408,7 @@ mod tests {
         blocked = edited.clone();
         blocked.instance = "replacement".into();
         assert!(write(&start, &blocked, leaving.clone(), Reason::Leave).is_none());
+        blocked.elapsed_ms = leaving.elapsed_ms;
         assert!(write(&start, &edited, blocked, Reason::Leave).is_none());
         assert!(
             Checkpoint {

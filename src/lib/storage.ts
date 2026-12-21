@@ -53,6 +53,12 @@ export type Board = { type: PuzzleType; instance: string; solution: string };
 type Reason = 'new' | 'edit' | 'leave';
 type Accepted = (elapsedMs: number) => void;
 interface Write { save: Snapshot; count: boolean }
+interface Unwritten {
+  before: Snapshot | null;
+  next: Snapshot;
+  reason: 'edit' | 'new';
+  afterWin?: Snapshot;
+}
 
 // Browsers can deny the localStorage getter even before the first read.
 export function browserStorage() {
@@ -74,56 +80,118 @@ export function createStorage(backend: StorageLike) {
   }
 
   function loadGame<T = SavedGame>(slot: string): T | null {
-    return loadSlot<T>(backend, slot);
+    return loadSlot<T>(backend, slot) ?? null;
   }
 
-  function recordSolve(type: string, difficulty: string, ms: number): void {
+  function recordSolve(type: string, difficulty: string, ms: number): boolean {
     const all = read<Record<string, Stats>>('ml:stats');
+    if (all === undefined) return false;
     const key = type + ':' + difficulty;
     const updated = call<Stats>('stats', [all?.[key], ms]);
-    write('ml:stats', { ...all, [key]: updated });
+    return write('ml:stats', { ...all, [key]: updated });
   }
 
   function open(slot: string, type: PuzzleType, daily: boolean, observe?: (save: Snapshot) => void) {
     const key = 'ml:game:' + slot;
-    const readBoard = () => call<Snapshot | null>('resume', [loadGame(slot), type, daily]);
-    let seen = readBoard();
+    function readBoard() {
+      const save = loadSlot(backend, slot);
+      if (save === undefined) return undefined;
+      return call<Snapshot | null>('resume', [save, type, daily]);
+    }
+    let seen = readBoard() ?? null;
     function latest() {
       const saved = readBoard();
       if (saved) observe?.(saved);
       return saved;
     }
-    // Keep an older result from blocking a newer one. If a denied request
-    // writes directly, skip earlier edits still waiting for the lock.
+    // Applying an edit can precede its return to the editor.
     let issued = 0;
     let applied = 0;
     let returned = 0;
     let pendingTime = 0;
     const pending = new Map<number, () => Snapshot | null>();
+    let unwritten: Unwritten | undefined;
+    const scores: { difficulty: string; elapsedMs: number }[] = [];
 
-    function commit(next: Snapshot, reason: Reason | 'clock', accepted?: Accepted): Snapshot | null {
+    function countWins() {
+      while (scores.length) {
+        const { difficulty, elapsedMs } = scores[0];
+        if (!recordSolve(type, difficulty, elapsedMs)) break;
+        scores.shift();
+      }
+    }
+
+    function commit(next: Snapshot, reason: Reason | 'clock', accepted?: Accepted, retrying?: Unwritten): Snapshot | null {
       const stored = latest();
-      const change = call<Write | null>('checkpoint', { seen, stored, next, reason });
-      if (!change) return stored;
-      if (!saveGame(slot, change.save)) return null;
+      const before = retrying ? retrying.before : seen;
+      const change = stored === undefined ? undefined : call<Write | null>('checkpoint', { seen: before, stored, next, reason });
+      if (change === null) return stored ?? null;
+      if (!change || !saveGame(slot, change.save)) {
+        if (reason === 'new' || reason === 'edit') {
+          unwritten = { before, next: change?.save ?? next, reason, afterWin: retrying?.afterWin };
+        }
+        return null;
+      }
       seen = change.save;
       observe?.(seen);
-      if (change.count) recordSolve(type, seen.difficulty, seen.elapsedMs);
+      if (change.count) {
+        scores.push({ difficulty: seen.difficulty, elapsedMs: seen.elapsedMs });
+        countWins();
+      }
       accepted?.(seen.elapsedMs);
       return null;
     }
 
+    function retry() {
+      countWins();
+      if (!unwritten) return;
+      const failed = unwritten;
+      unwritten = undefined;
+      // Recheck the position this tab originally saw. A rejected edit must
+      // never become eligible just because the editor followed another tab.
+      commit(failed.next, failed.reason, () => {
+        if (failed.afterWin) commit(failed.afterWin, 'edit');
+      }, failed);
+    }
+
+    function flushFailed() {
+      // A queued edit has its own pagehide handler and may undo this one.
+      if (applied === issued) retry();
+    }
+
+    function saveInput(next: Snapshot, reason: Reason, accepted?: Accepted) {
+      if (unwritten && reason === 'edit' && !unwritten.next.solved) {
+        // A snapshot includes all previous moves. Keep the original guard
+        // even if the first write of a newly generated board failed.
+        const previous = unwritten;
+        unwritten = undefined;
+        return commit(next, previous.reason, accepted, previous);
+      }
+      retry();
+      if (reason === 'new') unwritten = undefined;
+      if (!unwritten) return commit(next, reason, accepted);
+      // Preserve a first finish and the newest position after Undo until
+      // both can be written in that order.
+      if (reason === 'edit') unwritten.afterWin = next;
+      return null;
+    }
+
     function correctClock(elapsedMs: number) {
-      if (!seen || seen.solved || seen.recorded || elapsedMs <= seen.elapsedMs) return;
+      const position = unwritten?.next ?? seen;
+      if (!position || position.solved || position.recorded || elapsedMs <= position.elapsedMs) return;
       if (applied < issued) {
         // A rewind can arrive while a move is waiting for the save lock.
         // Include the longest displayed time in that move's guarded write.
         pendingTime = Math.max(pendingTime, elapsedMs);
         return;
       }
+      if (unwritten) {
+        unwritten.next = { ...position, elapsedMs };
+        return;
+      }
       // Capture the position now. Rust rejects this write if another move
       // changes the position while it waits for the lock.
-      const correction = { ...seen, elapsedMs };
+      const correction = { ...position, elapsedMs };
       void writeBeforeExit(backend, key, () => commit(correction, 'clock'));
     }
 
@@ -131,7 +199,7 @@ export function createStorage(backend: StorageLike) {
       key,
       correctClock,
       get saved() { return seen; },
-      refresh() { seen = latest(); return seen; },
+      refresh() { unwritten = undefined; seen = latest() ?? null; return seen; },
       follow(
         restore: (snapshot: Snapshot) => number | void,
         advanceClock?: (ms: number) => void,
@@ -145,13 +213,17 @@ export function createStorage(backend: StorageLike) {
         const update = call<'progress' | 'clock' | 'win' | null>('follow', { seen, saved, rejected: rejected?.attempted });
         if (!update) return;
         // Share the counted result without letting a stale tab edit the win.
-        if (update === 'win') return saved;
+        if (update === 'win') {
+          unwritten = undefined;
+          return saved;
+        }
         if (update === 'clock') {
           advanceClock?.(saved.elapsedMs);
           seen = saved;
           return;
         }
         const elapsedMs = restore(saved);
+        unwritten = undefined;
         seen = saved;
         if (elapsedMs !== undefined) correctClock(elapsedMs);
       },
@@ -160,13 +232,18 @@ export function createStorage(backend: StorageLike) {
         const edit = ++issued;
         function apply() {
           pending.delete(edit);
-          if (edit <= applied) return latest();
+          if (edit <= applied) return latest() ?? null;
           // Once this write runs it can no longer carry another correction.
           applied = edit;
           const rewind = pendingTime;
           pendingTime = 0;
           const save = rewind > next.elapsedMs ? { ...next, elapsedMs: rewind } : next;
-          const collision = commit(save, reason, accepted);
+          const collision = saveInput(save, reason, accepted);
+          if (reason === 'leave' || (!unwritten && !scores.length)) {
+            globalThis.window?.removeEventListener('pagehide', flushFailed);
+          } else {
+            globalThis.window?.addEventListener('pagehide', flushFailed);
+          }
           if (collision && rewind && reason === 'edit') {
             // An empty Undo writes nothing. Try the guarded clock update
             // before a waiting win can read this position.
@@ -177,11 +254,9 @@ export function createStorage(backend: StorageLike) {
         if (reason !== 'leave') pending.set(edit, apply);
         try {
           return await writeBeforeExit(backend, key, () => {
-            // A denied departure lock can bypass queued edits. Finish them
-            // in input order before saving only the time of departure.
-            if (reason === 'leave') {
-              for (const [id, finish] of pending) if (id < edit) finish();
-            }
+            // A denied lock can put Undo or departure ahead of a win.
+            // Apply queued inputs first. Late grants skip completed edits.
+            for (const [id, finish] of pending) if (id < edit) finish();
             return apply();
           });
         } finally {
