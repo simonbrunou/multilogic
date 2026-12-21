@@ -9,7 +9,7 @@ const url = '/daily/sudoku#sudoku:' + date;
 const at = (seconds: number) => new Date(Date.parse(date + 'T12:00:00Z') + seconds * 1000);
 const first = (page: Page) => page.locator('[data-cell="0"]');
 
-async function open(page: Page, peer?: Page) {
+async function open(page: Page, peer?: Page, seconds: 0 | 10 = 10) {
   await page.clock.setFixedTime(at(0));
   await nearlyFinished(page, slot, 'daily', 0);
   await page.goto(url);
@@ -18,8 +18,8 @@ async function open(page: Page, peer?: Page) {
     await peer.goto(url);
     await first(peer).click();
   }
-  await page.clock.setFixedTime(at(10));
-  await expect(page.getByRole('timer')).toContainText('0:10');
+  await page.clock.setFixedTime(at(seconds));
+  await expect(page.getByRole('timer')).toContainText(seconds ? '0:10' : '0:00');
 }
 
 async function failNextWrite(page: Page, key: string) {
@@ -634,6 +634,60 @@ for (const outcome of ['pruned win', 'denied win', 'denied move', 'later Undo'])
     }
     expect(await wins(peer, 'daily')).toBe(move ? 0 : 1);
     if (outcome === 'pruned win') expect(await peer.evaluate(k => localStorage.getItem(k), key)).toBeNull();
+  });
+}
+
+for (const timing of ['same time', 'later time']) {
+  test('a rejected finish keeps Redo and restarts the timer when both tabs undo, ' + timing, async ({ context, page }) => {
+    const peer = await context.newPage();
+    const later = timing === 'later time';
+    await open(page, peer, later ? 10 : 0);
+    const initial = await board(peer, slot);
+    const blocked = await blockReads(page, 'ml:game:' + slot);
+    await page.keyboard.press(original.solution[0]);
+    await drain(page);
+    await expect(page.locator('.solved .time')).toContainText(later ? '0:10' : '0:00');
+    await page.clock.setFixedTime(at(later ? 12 : 0));
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await drain(page);
+    await expect(first(page)).toHaveText('');
+    await page.evaluate(() => { delete document.body.dataset.readDenied; });
+    await peer.clock.setFixedTime(at(later ? 20 : 0));
+    await peer.keyboard.press('1');
+    await drain(peer);
+    await expect(page.locator('body')).toHaveAttribute('data-read-denied', 'yes');
+    await peer.clock.setFixedTime(at(later ? 30 : 0));
+    await blocked.evaluate(restore => restore());
+    // The failed finish collides with the peer's digit on departure.
+    // Simulate a cached document that misses the peer's Undo.
+    const back = await page.evaluateHandle(() => {
+      const skip = (event: StorageEvent) => event.stopImmediatePropagation();
+      window.addEventListener('storage', skip, true);
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+      return () => {
+        window.removeEventListener('storage', skip, true);
+        window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+      };
+    });
+    expect((await board(peer, slot)).cells[0]).toBe(1);
+    await peer.getByRole('button', { name: 'Undo' }).click();
+    await drain(peer);
+    expect(await board(peer, slot)).toEqual({ ...initial, elapsedMs: later ? 30000 : 0 });
+    await back.evaluate(show => show());
+    await expect(first(page)).toHaveText('');
+    await expect(page.locator('.solved')).toHaveCount(0);
+    expect(await wins(page, 'daily')).toBe(0);
+    for (const seconds of [45, 50]) {
+      await page.clock.setFixedTime(at(seconds));
+      await expect(page.getByRole('timer')).toContainText('0:' + seconds);
+    }
+    await page.getByRole('button', { name: 'Redo' }).click();
+    await drain(page);
+    await expect(page.locator('.solved .time')).toContainText('0:50');
+    expect(await shareWinningTime(page)).toContain(' · 0:50 · ');
+    await page.reload();
+    await expect(page.locator('.solved .time')).toContainText('0:50');
+    expect(await wins(page, 'daily')).toBe(1);
   });
 }
 

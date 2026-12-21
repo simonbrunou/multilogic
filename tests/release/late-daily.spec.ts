@@ -148,6 +148,16 @@ for (const retry of ['Undo', 'pagehide', 'pagehide after Undo', 'pagehide after 
     await expect(undo).toBeEnabled();
     await expect(peer.locator('.solved .time')).toHaveText('Time 0:35');
     expect(await shareWinningTime(peer)).toContain(' · 0:35 · ');
+    await peer.clock.setFixedTime(at(55));
+    await undo.click();
+    await drain(peer);
+    await expect(peer.locator('[data-cell="29"]')).toHaveText('');
+    await expect(peer.locator('.solved')).toBeHidden();
+    await expect(peer.getByRole('timer')).toContainText('0:35');
+    await redo.click();
+    await drain(peer);
+    await expect(peer.locator('[data-cell="29"]')).toHaveText('2');
+    await expect(peer.locator('.solved .time')).toHaveText('Time 0:35');
     await peer.reload();
     await expect(peer.locator('.solved .time')).toHaveText('Time 0:35');
     const stats = await peer.evaluate(() => JSON.parse(localStorage.getItem('ml:stats')!)['kakuro:daily']);

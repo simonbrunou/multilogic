@@ -251,6 +251,34 @@ it.each(['pruned', 'denied', 'denied after a move', 'later Undo'])(
   }
 );
 
+it.each([start.elapsedMs, 30000])(
+  'resumes once without restoring the board when both tabs undo and the save shows %i ms', async elapsedMs => {
+    const page = new EventTarget();
+    vi.stubGlobal('window', page);
+    const { session, storage, unreadable } = setup();
+    unreadable.add(key);
+    await session.persist(win, 'edit');
+    await session.persist(start, 'edit');
+    unreadable.clear();
+    storage.saveGame(slot, move);
+    page.dispatchEvent(new Event('pagehide'));
+    expect(storage.loadGame(slot)).toEqual(move);
+    expect(session.pendingWin).toBe(false);
+    storage.saveGame(slot, { ...start, elapsedMs });
+    page.dispatchEvent(new Event('pageshow'));
+    const restore = vi.fn();
+    const clock = vi.fn();
+    const resume = vi.fn(() => session.saved?.elapsedMs);
+    session.follow(restore, clock, undefined, resume);
+    session.follow(restore, clock, undefined, resume);
+    expect(resume).toHaveBeenCalledOnce();
+    expect(resume).toHaveReturnedWith(elapsedMs);
+    expect(restore).not.toHaveBeenCalled();
+    expect(clock).not.toHaveBeenCalled();
+    expect(storage.getStats('sudoku', 'daily').solved).toBe(0);
+  }
+);
+
 it.each(['unchanged', 'another move', 'reopened'])(
   'checks a prior daily before a delayed departure when the new position is %s', async action => {
     const { storage } = setup();

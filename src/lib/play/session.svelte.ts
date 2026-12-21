@@ -129,7 +129,7 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
         }
         solved = save.solved;
         return elapsedMs;
-      }, ms => store.advanceClock(ms), rejected);
+      }, ms => store.advanceClock(ms), rejected, resumePlay);
       if (active?.slot?.pruned) leaveClock();
       if (win) {
         store.elapsedMs = win.elapsedMs;

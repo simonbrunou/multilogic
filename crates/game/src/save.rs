@@ -80,6 +80,7 @@ pub struct Save {
 pub enum Update {
     Progress,
     Clock,
+    Resume,
     Win,
 }
 
@@ -168,6 +169,11 @@ impl Follow {
             // whether a win for this board has already counted.
             if !editor.same_position(saved) || !unchanged {
                 return Some(Update::Progress);
+            }
+            // Both tabs can undo while a failed finish is retried. Restart
+            // the stopped timer without replacing the editor's Redo history.
+            if !saved.recorded && pending.is_none() {
+                return Some(Update::Resume);
             }
         }
         seen?.update_from(saved)
@@ -529,6 +535,28 @@ mod tests {
         state.saved.solved = false;
         assert_eq!(state.decide(), Some(Update::Progress));
         state.seen = Some(state.saved.clone());
+        assert_eq!(state.decide(), None);
+    }
+
+    #[test]
+    fn matching_undos_after_rejection_resume_only_an_uncounted_board() {
+        let mut state = Follow {
+            seen: Some(game()),
+            saved: game(),
+            rejected: Some(game()),
+            pending: None,
+        };
+        assert_eq!(state.decide(), Some(Update::Resume));
+        state.saved.elapsed_ms += 1000;
+        assert_eq!(state.decide(), Some(Update::Resume));
+        state.pending = Some(game());
+        assert_eq!(state.decide(), Some(Update::Clock));
+        state.pending = None;
+        state.rejected = None;
+        assert_eq!(state.decide(), Some(Update::Clock));
+        state.saved.recorded = true;
+        state.seen = Some(state.saved.clone());
+        state.rejected = Some(game());
         assert_eq!(state.decide(), None);
     }
 

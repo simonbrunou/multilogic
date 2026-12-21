@@ -308,7 +308,7 @@ export function createStorage(backend: StorageLike) {
     // Compare Undo with the result on screen. The original position remains
     // the write guard even if the first save never succeeded.
     function comparePosition(saved: Snapshot, editor?: Snapshot, rejected?: Snapshot) {
-      return call<'progress' | 'clock' | 'win' | null>('follow', {
+      return call<'progress' | 'clock' | 'resume' | 'win' | null>('follow', {
         seen: sharedWin ?? seen ?? unwritten?.initial ?? null,
         saved,
         rejected,
@@ -343,7 +343,8 @@ export function createStorage(backend: StorageLike) {
       follow(
         restore: (snapshot: Snapshot) => number | void,
         advanceClock?: (ms: number) => void,
-        rejected?: RejectedEdit
+        rejected?: RejectedEdit,
+        resume?: () => void
       ) {
         // Observe the clock during a queued edit but wait for the newest
         // result before following the position, including a later Undo.
@@ -367,6 +368,11 @@ export function createStorage(backend: StorageLike) {
         if (update === 'clock') {
           advanceClock?.(saved.elapsedMs);
           seen = saved;
+          return localWin;
+        }
+        if (update === 'resume') {
+          seen = saved;
+          if (state === 'current') resume?.();
           return localWin;
         }
         const elapsedMs = restore(saved);
