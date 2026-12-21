@@ -413,6 +413,35 @@ it('recovers the first finish and the position after Undo when both writes faile
   expect(storage.loadGame(slot)).toEqual({ ...win, recorded: true });
 });
 
+it.each(['finish', 'Undo', 'replay', 'peer move'])('reports a retried win only when accepted, %s', async action => {
+  const page = new EventTarget();
+  vi.stubGlobal('window', page);
+  const { storage, unreadable, session } = setup();
+  const accepted = vi.fn();
+  unreadable.add(key);
+  await session.persist(win, 'edit', accepted, () => 35000);
+  if (action === 'Undo' || action === 'replay') await session.persist(move, 'edit');
+  if (action === 'replay') await session.persist({ ...win, hintsUsed: 4 }, 'edit');
+  page.dispatchEvent(new Event('pagehide'));
+  expect(accepted).not.toHaveBeenCalled();
+  unreadable.clear();
+  if (action === 'peer move') storage.saveGame(slot, move);
+  page.dispatchEvent(new Event('pagehide'));
+  page.dispatchEvent(new Event('pagehide'));
+  if (action === 'peer move') {
+    expect(accepted).not.toHaveBeenCalled();
+    expect(storage.loadGame(slot)).toEqual(move);
+    expect(storage.getStats('sudoku', 'daily').solved).toBe(0);
+    return;
+  }
+  expect(accepted).toHaveBeenCalledExactlyOnceWith(35000);
+  expect(storage.loadGame(slot)).toEqual({
+    ...(action === 'Undo' ? move : win), elapsedMs: 35000, recorded: true,
+    hintsUsed: action === 'replay' ? 4 : win.hintsUsed
+  });
+  expect(storage.getStats('sudoku', 'daily')).toEqual({ solved: 1, totalMs: 35000, bestMs: 35000 });
+});
+
 it('keeps the newest local move after the first write of a new board failed', async () => {
   const { storage, full, session } = setup();
   full.add(key);

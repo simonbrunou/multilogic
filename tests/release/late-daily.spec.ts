@@ -39,33 +39,38 @@ async function leave(tab: Page) {
   await expect(tab.locator('a[href="/daily/kakuro"]')).toBeVisible();
 }
 
+async function joinWithoutReads(page: Page) {
+  await page.clock.setFixedTime(at(0));
+  // The first player cannot send a correction in response to a peer edit.
+  await missEvents(page);
+  await page.goto(url);
+  await expect(page.getByRole('grid')).toBeVisible();
+  await page.clock.setFixedTime(at(30));
+  await expect(page.getByRole('timer')).toContainText('0:30');
+  const peer = await page.context().newPage();
+  await peer.addInitScript(key => {
+    if (sessionStorage.getItem('tried')) return;
+    sessionStorage.setItem('tried', 'yes');
+    const read = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (k) {
+      if (k === key && this === localStorage && !document.body.dataset.readable) {
+        document.body.dataset.denied = 'yes';
+        throw new DOMException('Unavailable', 'SecurityError');
+      }
+      return read.call(this, k);
+    };
+  }, key);
+  await peer.goto(url);
+  await expect(peer.getByRole('grid')).toBeVisible();
+  await expect(peer.locator('body')).toHaveAttribute('data-denied', 'yes');
+  const recover = () => peer.evaluate(() => { document.body.dataset.readable = 'yes'; });
+  await peer.clock.setFixedTime(at(35));
+  return { peer, recover };
+}
+
 for (const recovery of ['first digit', 'winning digit', 'retry on departure']) {
-  test('a daily clock survives unreadable storage until the ' + recovery, async ({ context, page }) => {
-    await page.clock.setFixedTime(at(0));
-    // The first player cannot send a correction in response to a peer edit.
-    await missEvents(page);
-    await page.goto(url);
-    await expect(page.getByRole('grid')).toBeVisible();
-    await page.clock.setFixedTime(at(30));
-    await expect(page.getByRole('timer')).toContainText('0:30');
-    const peer = await context.newPage();
-    await peer.addInitScript(key => {
-      if (sessionStorage.getItem('tried')) return;
-      sessionStorage.setItem('tried', 'yes');
-      const read = Storage.prototype.getItem;
-      Storage.prototype.getItem = function (k) {
-        if (k === key && this === localStorage && !document.body.dataset.readable) {
-          document.body.dataset.denied = 'yes';
-          throw new DOMException('Unavailable', 'SecurityError');
-        }
-        return read.call(this, k);
-      };
-    }, key);
-    await peer.goto(url);
-    await expect(peer.getByRole('grid')).toBeVisible();
-    await expect(peer.locator('body')).toHaveAttribute('data-denied', 'yes');
-    const recover = () => peer.evaluate(() => { document.body.dataset.readable = 'yes'; });
-    await peer.clock.setFixedTime(at(35));
+  test('a daily clock survives unreadable storage until the ' + recovery, async ({ page }) => {
+    const { peer, recover } = await joinWithoutReads(page);
     if (recovery === 'first digit') await recover();
     await firstThree(peer);
     const before = await board(page, slot);
@@ -98,6 +103,55 @@ for (const recovery of ['first digit', 'winning digit', 'retry on departure']) {
     expect(stats).toEqual({ solved: 1, totalMs: 35000, bestMs: 35000 });
     await peer.reload();
     await expect(peer.locator('.solved .time')).toHaveText('Time 0:35');
+  });
+}
+
+for (const retry of ['Undo', 'pagehide', 'pagehide after Undo', 'pagehide after Redo']) {
+  test('the board shows the accepted finish time on a retry at ' + retry, async ({ page }) => {
+    const { peer, recover } = await joinWithoutReads(page);
+    await firstThree(peer);
+    await enter(peer, 29, '2');
+    await drain(peer);
+    await expect(peer.locator('.solved .time')).toHaveText('Time 0:05');
+    const undo = peer.getByRole('button', { name: 'Undo', exact: true });
+    const redo = peer.getByRole('button', { name: 'Redo', exact: true });
+    await peer.clock.setFixedTime(at(45));
+    if (retry === 'Undo') await recover();
+    if (retry !== 'pagehide') {
+      await undo.click();
+      await drain(peer);
+      await expect(peer.locator('.solved')).toBeHidden();
+    }
+    if (retry === 'pagehide after Redo') {
+      await peer.clock.setFixedTime(at(47));
+      await redo.click();
+      await drain(peer);
+      await expect(peer.locator('.solved .time')).toHaveText('Time 0:05');
+    }
+    if (retry !== 'Undo') {
+      expect(await page.evaluate(() => localStorage.getItem('ml:stats'))).toBeNull();
+      await peer.clock.setFixedTime(at(50));
+      await recover();
+      await peer.evaluate(() => {
+        window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+        window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+      });
+    }
+    const solved = retry === 'pagehide' || retry === 'pagehide after Redo';
+    expect(await board(peer, slot)).toMatchObject({ elapsedMs: 35000, solved, recorded: true });
+    await expect(peer.getByRole('timer')).toContainText('0:35');
+    if (!solved) {
+      await expect(peer.locator('.solved')).toBeHidden();
+      await redo.click();
+      await drain(peer);
+    }
+    await expect(undo).toBeEnabled();
+    await expect(peer.locator('.solved .time')).toHaveText('Time 0:35');
+    expect(await shareWinningTime(peer)).toContain(' · 0:35 · ');
+    await peer.reload();
+    await expect(peer.locator('.solved .time')).toHaveText('Time 0:35');
+    const stats = await peer.evaluate(() => JSON.parse(localStorage.getItem('ml:stats')!)['kakuro:daily']);
+    expect(stats).toEqual({ solved: 1, totalMs: 35000, bestMs: 35000 });
   });
 }
 

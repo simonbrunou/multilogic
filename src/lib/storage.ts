@@ -56,6 +56,7 @@ type Accepted = (elapsedMs: number) => void;
 interface Write { save: Snapshot; count: boolean; existing?: boolean }
 type InputTime = (session: string | null) => number;
 interface Unwritten {
+  accepted?: Accepted;
   time?: InputTime;
   before: Snapshot | null;
   initial?: Snapshot;
@@ -186,7 +187,7 @@ export function createStorage(backend: StorageLike) {
       }
     }
 
-    function accept(change: Write, accepted?: Accepted) {
+    function accept(change: Write, { accepted, retrying }: Attempt) {
       seen = change.save;
       state = 'current';
       hadSave = true;
@@ -195,7 +196,9 @@ export function createStorage(backend: StorageLike) {
         scores.push({ difficulty: seen.difficulty, elapsedMs: seen.elapsedMs });
         countWins();
       }
+      // Undo can already be on screen when the first finish counts.
       accepted?.(seen.elapsedMs);
+      if (retrying?.afterWin) commit(retrying.afterWin, 'edit');
     }
 
     function checkpoint(next: Snapshot, reason: Reason | 'clock', stored: Snapshot | null | undefined, { retrying, time }: Attempt) {
@@ -227,11 +230,11 @@ export function createStorage(backend: StorageLike) {
       if (stored === undefined || (!change.existing && !writeBoard(change.save))) {
         if (reason === 'new' || reason === 'edit') {
           const guard = retrying ?? { before: seen, initial: reason === 'new' && !seen ? next : undefined };
-          unwritten = { ...guard, next: change.save, reason, time };
+          unwritten = { ...guard, next: change.save, reason, time, accepted };
         }
         return null;
       }
-      accept(change, accepted);
+      accept(change, attempt);
       return null;
     }
 
@@ -245,9 +248,7 @@ export function createStorage(backend: StorageLike) {
       const collision = commit(failed.next, failed.reason, {
         retrying: failed,
         time: failed.time,
-        accepted: () => {
-          if (failed.afterWin) commit(failed.afterWin, 'edit');
-        }
+        accepted: failed.accepted
       });
       if (collision) return { attempted: pendingPosition(failed), stored: collision };
     }
