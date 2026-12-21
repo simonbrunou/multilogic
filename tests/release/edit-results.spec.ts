@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { board, date, holdSave, nearlyFinished, original, saveOrder, wins } from './session-fixtures';
+import { board, date, holdSave, nearlyFinished, original, saveOrder, shareWinningTime, wins } from './session-fixtures';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -26,10 +26,10 @@ async function holdResult(page: Page) {
     const decided = new Promise<void>(resolve => { finish = resolve; });
     const pause = new Promise<void>(resolve => { release = resolve; });
     const request = navigator.locks.request;
-    navigator.locks.request = new Proxy(request, {
+    LockManager.prototype.request = new Proxy(request, {
       async apply(target, receiver, args) {
         if (args[0] !== 'ml:save') return Reflect.apply(target, receiver, args);
-        navigator.locks.request = request;
+        LockManager.prototype.request = request;
         const result = await Reflect.apply(target, receiver, args);
         finish();
         await pause;
@@ -178,6 +178,89 @@ for (const bothUndo of [false, true]) {
     await other.keyboard.press(original.solution[0]);
     await expect(other.locator('.solved .time')).toContainText('0:45');
     expect((await board(other, slot)).elapsedMs).toBe(45000);
+    expect(await wins(other, 'daily')).toBe(1);
+  });
+}
+
+for (const missing of ['pruned save', 'denied read']) {
+  test('a ' + missing + ' after the decision still shares the counted win', async ({ context, page }) => {
+    const other = await context.newPage();
+    await start(page, other);
+    await page.clock.setFixedTime(at(10));
+    await expect(page.getByRole('timer')).toContainText('0:10');
+    await page.keyboard.press(original.solution[0]);
+    const winner = await shareWinningTime(page);
+    expect(winner).toContain(' · 0:10 · ');
+    await expect.poll(() => board(other, slot)).toMatchObject({ recorded: true, elapsedMs: 10000 });
+    await other.getByRole('button', { name: 'Hint' }).click();
+    await other.evaluate(() => navigator.locks.request('ml:save', () => {}));
+    await other.clock.setFixedTime(at(45));
+    await expect(other.getByRole('timer')).toContainText('0:45');
+    const result = await holdResult(other);
+    await cell(other).click();
+    await other.keyboard.press(original.solution[0]);
+    await result.evaluate(state => state.decided);
+    await expect(other.locator('.solved')).toHaveCount(0);
+
+    if (missing === 'pruned save') {
+      await page.clock.setFixedTime(at(86400));
+      await page.goto('/daily/sudoku');
+      await expect(page.getByRole('grid')).toBeVisible();
+      await other.waitForFunction(k => !localStorage.getItem(k), 'ml:game:' + slot);
+    } else {
+      await other.evaluate(k => {
+        const get = Storage.prototype.getItem;
+        Storage.prototype.getItem = function (key) {
+          if (key !== k || this !== localStorage) return get.call(this, key);
+          Storage.prototype.getItem = get;
+          throw new DOMException('Denied', 'SecurityError');
+        };
+      }, 'ml:game:' + slot);
+    }
+    await result.evaluate(state => state.release());
+    expect(await shareWinningTime(other)).toBe(winner);
+    await expect(other.locator('.solved .time')).toContainText('0:10');
+    expect(await wins(other, 'daily')).toBe(1);
+    if (missing === 'pruned save') {
+      expect(await other.evaluate(k => localStorage.getItem(k), 'ml:game:' + slot)).toBeNull();
+    } else {
+      await other.reload();
+      expect(await shareWinningTime(other)).toBe(winner);
+    }
+  });
+}
+
+for (const undo of [false, true]) {
+  const action = undo ? 'a rejected win and Undo' : 'a rejected win';
+  test('returning to the daily keeps the time spent waiting for ' + action, async ({ context, page }) => {
+    const other = await context.newPage();
+    await start(page, other);
+    await page.clock.setFixedTime(at(10));
+    await expect(other.getByRole('timer')).toContainText('0:10');
+    const gate = await holdSave(page);
+    await gate.evaluate(state => state.acquired);
+    await page.keyboard.press('1');
+    await other.keyboard.press(original.solution[0]);
+    if (undo) await other.getByRole('button', { name: 'Undo' }).click();
+    const leave = async (tab: Page) => {
+      await tab.locator('header a[href="/daily"]').click();
+      await expect(tab.locator('a[href="/daily/sudoku"]')).toBeVisible();
+    };
+    await leave(page);
+    expect(await saveOrder(page)).toEqual(undo ? [true, false, false, true] : [true, false, true]);
+    await other.clock.setFixedTime(at(30));
+    await gate.evaluate(state => state.release());
+    await expect(cell(other)).toHaveText('1');
+    await other.clock.setFixedTime(at(45));
+    await expect(other.getByRole('timer')).toContainText('0:45');
+    await leave(other);
+    await other.evaluate(() => navigator.locks.request('ml:save', () => {}));
+    expect((await board(other, slot)).elapsedMs).toBe(45000);
+    await other.locator('a[href="/daily/sudoku"]').click();
+    await expect(other.getByRole('timer')).toContainText('0:45');
+    await cell(other).click();
+    await other.keyboard.press(original.solution[0]);
+    await expect(other.locator('.solved .time')).toContainText('0:45');
     expect(await wins(other, 'daily')).toBe(1);
   });
 }

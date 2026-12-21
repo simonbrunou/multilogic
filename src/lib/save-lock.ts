@@ -1,43 +1,25 @@
 import type { StorageLike } from './game-slots';
 
-// In WebKit a second tab can acquire ml:save before its localStorage sees
-// the previous write. Advertise the exact serialized value briefly in the
-// same lock manager. Read saved values only from localStorage.
-const published = new Map<string, () => void>();
-
 function read(backend: StorageLike, key: string) {
   try { return backend.getItem(key); } catch { return undefined; }
 }
 
-function lastWrite(held: LockInfo[], prefix: string) {
-  let order = 0;
-  let value: string | undefined;
-  for (const { name } of held) {
-    if (!name?.startsWith(prefix)) continue;
-    const split = name.indexOf(':', prefix.length);
-    if (split === -1) continue;
-    const sequence = Number(name.slice(prefix.length, split));
-    if (!Number.isSafeInteger(sequence) || sequence <= order) continue;
-    order = sequence;
-    value = name.slice(split + 1);
-  }
-  return { order, value };
+// WebKit can grant ml:save before localStorage reflects the previous write.
+// Mark each value we replaced. A reader can check its own value even when
+// the browser allows requests but denies listing locks.
+function marker(key: string, value: string | null) {
+  return 'ml:replaced:' + JSON.stringify([key, value]);
 }
 
-function waitForValue(backend: StorageLike, key: string, value: string, signal: AbortSignal) {
+function changed(backend: StorageLike, key: string, value: string | null, signal: AbortSignal) {
   return new Promise<void>(resolve => {
-    // Older clients, clearing storage and page exit can replace the value.
-    // Always return to the actual storage value if it no longer matches.
-    const timer = setTimeout(finish, 500);
     function finish() {
-      clearTimeout(timer);
       signal.removeEventListener('abort', finish);
       window.removeEventListener('storage', check);
       resolve();
     }
     function check() {
-      const current = read(backend, key);
-      if (current === undefined || current === value) finish();
+      if (signal.aborted || read(backend, key) !== value) finish();
     }
     window.addEventListener('storage', check);
     signal.addEventListener('abort', finish);
@@ -45,51 +27,67 @@ function waitForValue(backend: StorageLike, key: string, value: string, signal: 
   });
 }
 
-function publish(backend: StorageLike, key: string, name: string, value: string, signal: AbortSignal) {
+async function waitForCurrent(backend: StorageLike, key: string, signal: AbortSignal) {
+  while (!signal.aborted) {
+    const value = read(backend, key);
+    if (value === undefined) return;
+    const replaced = await navigator.locks.request(marker(key, value), { ifAvailable: true }, lock => lock === null);
+    // More than one write may have run since the last storage event.
+    if (value !== read(backend, key)) continue;
+    if (!replaced) return;
+    await changed(backend, key, value, signal);
+  }
+}
+
+async function waitForStorage(backend: StorageLike, keys: string[], signal: AbortSignal) {
+  const wait = new AbortController();
+  const stop = () => wait.abort();
+  // Direct writes from older releases can restore a marked value.
+  const timer = setTimeout(stop, 500);
+  signal.addEventListener('abort', stop);
+  try {
+    await Promise.all(keys.map(key => waitForCurrent(backend, key, wait.signal).catch(() => {})));
+  } finally {
+    signal.removeEventListener('abort', stop);
+    clearTimeout(timer);
+  }
+}
+
+function markReplaced(backend: StorageLike, key: string, value: string | null, signal: AbortSignal) {
   return new Promise<void>(ready => {
-    // Wait for the grant, never for the lifetime of the advertisement.
-    void navigator.locks.request(name + value, { mode: 'shared', ifAvailable: true }, lock => {
+    let release: (() => void) | undefined;
+    // Wait for the grant, not the lifetime of the marker.
+    void navigator.locks.request(marker(key, value), { mode: 'shared', ifAvailable: true }, lock => {
       ready();
       if (!lock || signal.aborted) return;
-      published.get(key)?.();
       return new Promise<void>(resolve => {
-        const timer = setTimeout(release, 1000);
-        function release() {
+        const timer = setTimeout(close, 1000);
+        function close() {
           clearTimeout(timer);
-          published.delete(key);
-          window.removeEventListener('pagehide', release);
-          window.removeEventListener('storage', changed);
+          window.removeEventListener('pagehide', close);
+          window.removeEventListener('storage', restored);
           resolve();
         }
-        function changed() {
-          if (read(backend, key) !== value) release();
+        function restored() {
+          if (read(backend, key) === value) close();
         }
-        published.set(key, release);
-        window.addEventListener('pagehide', release);
-        window.addEventListener('storage', changed);
+        release = close;
+        window.addEventListener('pagehide', close);
+        window.addEventListener('storage', restored);
       });
-    }).catch(() => ready());
+    }).catch(() => { release?.(); ready(); });
   });
 }
 
-async function waitForPublishedSaves(backend: StorageLike, slot: string, signal: AbortSignal) {
-  try {
-    const { held } = await navigator.locks.query();
-    if (!held || signal.aborted) return;
-    const keys = [slot, 'ml:stats'].map(key => {
-      const prefix = 'ml:written:' + JSON.stringify(key) + ':';
-      const { order, value } = lastWrite(held, prefix);
-      return { key, value, name: prefix + (order + 1) + ':' };
-    });
-    await Promise.all(keys.map(({ key, value }) =>
-      value === undefined ? undefined : waitForValue(backend, key, value, signal)));
-    if (signal.aborted) return;
-    const prior = keys.map(({ key, name }) => ({ key, name, before: backend.getItem(key) }));
-    return () => Promise.all(prior.map(({ key, name, before }) => {
-      const current = read(backend, key);
-      if (typeof current === 'string' && current !== before) return publish(backend, key, name, current, signal);
-    }));
-  } catch { /* The browser can deny lock discovery or storage access. */ }
+async function publish(backend: StorageLike, key: string, before: ReturnType<typeof read>, signal: AbortSignal) {
+  const after = read(backend, key);
+  if (before === undefined || after === undefined || before === after) return;
+  // Undo can restore the exact bytes that an earlier edit replaced.
+  // Revoke only our temporary marker for those bytes, never the save lock.
+  await Promise.all([
+    navigator.locks.request(marker(key, after), { steal: true }, () => {}).catch(() => {}),
+    markReplaced(backend, key, before, signal)
+  ]);
 }
 
 function postedMessage(signal: AbortSignal) {
@@ -126,17 +124,17 @@ export async function writeBeforeExit<T>(backend: StorageLike, key: string, comm
     release?.(saved);
   }
   async function write() {
-    const publishChanges = typeof navigator.locks.query === 'function'
-      ? await waitForPublishedSaves(backend, key, signal)
-      : undefined;
+    const keys = [key, 'ml:stats'];
+    await waitForStorage(backend, keys, signal);
     if (signal.aborted) return apply();
+    const before = keys.map(k => read(backend, k));
     const saved = apply();
-    await Promise.all([postedMessage(signal), publishChanges?.()]);
+    await Promise.all([postedMessage(signal), ...keys.map((k, i) => publish(backend, k, before[i], signal))]);
     return saved;
   }
   function locked() {
     if (signal.aborted || !globalThis.window) return apply();
-    // Neither a lock query nor a pending grant can keep a suspended page
+    // Neither a storage wait nor a pending grant can keep a suspended page
     // holding ml:save after we have flushed its last edit.
     const flushed = new Promise<T>(resolve => { release = resolve; });
     return Promise.race([flushed, write()]);

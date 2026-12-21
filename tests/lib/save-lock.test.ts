@@ -12,16 +12,24 @@ function tab() {
   };
 }
 
-// The tests submit one save at a time. Shared locks stay visible until the
-// writer's callback returns, as they do between two browser lock requests.
+// The tests submit one save at a time. A nonblocking exclusive request
+// cannot acquire a name held by a shared lock in another tab.
 function browser() {
-  const held = new Set<string>();
-  const request = async (name: string, options: unknown, grant?: (lock: { name: string }) => Promise<void>) => {
-    if (typeof options === 'function') return options();
-    held.add(name);
-    try { await grant!({ name }); } finally { held.delete(name); }
+  const held = new Map<string, () => void>();
+  type Grant = (lock: { name: string } | null) => unknown;
+  const request = async (name: string, options: LockOptions | Grant, grant?: Grant) => {
+    if (typeof options === 'function') return options({ name });
+    if (options.steal) held.get(name)?.();
+    if (options.mode !== 'shared') return grant!(held.has(name) ? null : { name });
+    let revoke!: () => void;
+    const stolen = new Promise<never>((_, reject) => {
+      revoke = () => { held.delete(name); reject(new DOMException('Stolen', 'AbortError')); };
+    });
+    held.set(name, revoke);
+    try { return await Promise.race([grant!({ name }), stolen]); }
+    finally { if (held.get(name) === revoke) held.delete(name); }
   };
-  const query = async () => ({ held: Array.from(held, name => ({ name })) });
+  const query = async () => ({ held: Array.from(held.keys(), name => ({ name })) });
   const locks = { request, query };
   vi.stubGlobal('window', new EventTarget());
   vi.stubGlobal('navigator', { locks });
@@ -58,7 +66,7 @@ it('waits for both a move and its statistics when storage events arrive separate
   expect(await next).toEqual(['won', 'one']);
   expect(read).toHaveBeenCalledOnce();
   window.dispatchEvent(new Event('pagehide'));
-  await Promise.resolve();
+  await new Promise(resolve => setImmediate(resolve));
   expect(held.size).toBe(0);
 });
 
@@ -67,10 +75,10 @@ it('uses the current value after a direct write and retires superseded locks', a
   const writer = tab();
   const reader = tab();
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-  for (const move of ['one', 'two']) {
-    await writeBeforeExit(writer, key, () => { writer.setItem(key, move); return null; });
-    expect(held.size).toBe(1);
-  }
+  writer.setItem(key, 'direct');
+  await writeBeforeExit(writer, key, () => { writer.setItem(key, 'two'); return null; });
+  expect(held.size).toBe(1);
+  // An older version can restore a value that the current tab just replaced.
   reader.setItem(key, 'direct');
   const read = vi.fn(() => reader.getItem(key));
   const pending = writeBeforeExit(reader, key, read);
@@ -80,7 +88,7 @@ it('uses the current value after a direct write and retires superseded locks', a
   expect(await pending).toBe('direct');
   writer.setItem(key, 'direct');
   window.dispatchEvent(new Event('storage'));
-  await Promise.resolve();
+  await new Promise(resolve => setImmediate(resolve));
   expect(held.size).toBe(0);
   await writeBeforeExit(reader, key, () => { reader.setItem(key, 'next'); return null; });
   expect(held.size).toBe(1);
@@ -88,7 +96,80 @@ it('uses the current value after a direct write and retires superseded locks', a
   expect(held.size).toBe(0);
 });
 
-for (const stage of ['discovery', 'publication']) {
+it('checks intermediate values until a reader sees both edits, even without lock discovery', async () => {
+  const { held, locks } = browser();
+  locks.query = async () => { throw new DOMException('Denied', 'SecurityError'); };
+  const writer = tab();
+  const reader = tab();
+  for (const move of ['one', 'two']) {
+    await writeBeforeExit(writer, key, () => { writer.setItem(key, move); return null; });
+  }
+  const read = vi.fn(() => reader.getItem(key));
+  const pending = writeBeforeExit(reader, key, read);
+  await new Promise(resolve => setImmediate(resolve));
+  expect(read).not.toHaveBeenCalled();
+  expect(held.size).toBe(2);
+  reader.setItem(key, 'one');
+  window.dispatchEvent(new Event('storage'));
+  await new Promise(resolve => setImmediate(resolve));
+  expect(read).not.toHaveBeenCalled();
+  reader.setItem(key, 'two');
+  window.dispatchEvent(new Event('storage'));
+  expect(await pending).toBe('two');
+  expect(read).toHaveBeenCalledOnce();
+});
+
+it('can read the exact value restored by Undo without waiting for a timer', async () => {
+  const { held } = browser();
+  const writer = tab();
+  const other = tab();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  writer.setItem(key, 'one');
+  await writeBeforeExit(writer, key, () => writer.setItem(key, 'two'));
+  other.setItem(key, 'two');
+  await writeBeforeExit(other, key, () => other.setItem(key, 'one'));
+  expect(held.size).toBe(1);
+  writer.setItem(key, 'one');
+  expect(await writeBeforeExit(writer, key, () => writer.getItem(key))).toBe('one');
+  await vi.runAllTimersAsync();
+  expect(held.size).toBe(0);
+});
+
+it('distinguishes a missing key from the stored string null', async () => {
+  const { held } = browser();
+  const writer = tab();
+  const reader = tab();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  await writeBeforeExit(writer, key, () => writer.setItem(key, 'null'));
+  expect(held.size).toBe(1);
+  reader.setItem(key, 'null');
+  expect(await writeBeforeExit(reader, key, () => reader.getItem(key))).toBe('null');
+  await vi.runAllTimersAsync();
+  expect(held.size).toBe(0);
+});
+
+it('flushes once if the page closes while waiting for a storage event', async () => {
+  const { held } = browser();
+  const writer = tab();
+  const reader = tab();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  await writeBeforeExit(writer, key, () => writer.setItem(key, 'one'));
+  const save = vi.fn(() => { reader.setItem(key, 'two'); return 'saved'; });
+  const pending = writeBeforeExit(reader, key, save);
+  await new Promise(resolve => setImmediate(resolve));
+  expect(save).not.toHaveBeenCalled();
+  window.dispatchEvent(new Event('pagehide'));
+  expect(reader.getItem(key)).toBe('two');
+  expect(await pending).toBe('saved');
+  reader.setItem(key, 'newer');
+  window.dispatchEvent(new Event('storage'));
+  await vi.runAllTimersAsync();
+  expect(reader.getItem(key)).toBe('newer');
+  expect(save).toHaveBeenCalledOnce();
+  expect(held.size).toBe(0);
+});
+
+for (const stage of ['discovery', 'reuse', 'publication']) {
   it('flushes once and releases the save lock on pagehide during ' + stage, async () => {
     const { locks, held } = browser();
     const writer = tab();
@@ -96,15 +177,14 @@ for (const stage of ['discovery', 'publication']) {
     const gate = new Promise<void>(resolve => { resume = resolve; });
     let pause!: () => void;
     const paused = new Promise<void>(resolve => { pause = resolve; });
-    if (stage === 'discovery') {
-      locks.query = async () => { pause(); await gate; return { held: [] }; };
-    } else {
-      const request = locks.request;
-      locks.request = async (name, options, grant) => {
-        if (grant) { pause(); await gate; }
-        return request(name, options, grant);
-      };
-    }
+    const request = locks.request;
+    locks.request = async (name, options, grant) => {
+      if (typeof options !== 'function') {
+        const step = options.steal ? 'reuse' : options.mode === 'shared' ? 'publication' : 'discovery';
+        if (stage === step) { pause(); await gate; }
+      }
+      return request(name, options, grant);
+    };
     const write = vi.fn(() => { writer.setItem(key, 'move'); return null; });
     const returned = vi.fn();
     const saving = writeBeforeExit(writer, key, write).then(returned);

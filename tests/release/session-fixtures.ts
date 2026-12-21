@@ -50,3 +50,13 @@ export async function saveOrder(page: Page) {
     return pending?.filter(lock => lock.name === 'ml:save').map(lock => lock.clientId === holder);
   });
 }
+
+export async function shareWinningTime(page: Page) {
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async (text: string) => { document.body.dataset.shared = text; } }
+    });
+  });
+  await page.locator('.solved button').click();
+  return page.locator('body').getAttribute('data-shared');
+}

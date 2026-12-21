@@ -373,10 +373,15 @@ it('releases the save lock on pagehide even while the writer awaits a posted mes
     port1 = { close };
     port2 = { close, postMessage };
   });
-  vi.stubGlobal('navigator', { locks: { request: (_key: string, commit: () => void) => commit() } });
+  const request = async (_name: string, grant: unknown) => {
+    if (typeof grant !== 'function') throw new DOMException('Denied', 'SecurityError');
+    return grant();
+  };
+  vi.stubGlobal('navigator', { locks: { request } });
   const accepted = vi.fn();
   const move = { ...start, notes: [] };
   const pending = slot.persist(move, 'edit', accepted);
+  await new Promise(resolve => setImmediate(resolve));
   expect(storage.loadGame(sudoku)).toEqual(move);
   expect(postMessage).toHaveBeenCalledOnce();
   expect(close).not.toHaveBeenCalled();

@@ -48,6 +48,7 @@ export interface Settings {
 const DEFAULT_SETTINGS: Settings = { highlightErrors: true, autoNotes: false, theme: 'light' };
 
 export type Snapshot = SavedGame | SavedGreco;
+export type RejectedEdit = { attempted: Snapshot; stored: Snapshot };
 export type Board = { type: PuzzleType; instance: string; solution: string };
 type Reason = 'new' | 'edit' | 'leave';
 type Accepted = (elapsedMs: number) => void;
@@ -127,14 +128,16 @@ export function createStorage(backend: StorageLike) {
       follow(
         restore: (snapshot: Snapshot) => number | void,
         advanceClock?: (ms: number) => void,
-        rejected?: Snapshot
+        rejected?: RejectedEdit
       ) {
         // A queued edit still belongs to the board that produced it. Advance
         // the snapshot only after the last write and a successful restore.
         if (returned < issued || !seen) return;
-        const saved = latest();
+        // A later Undo takes priority. If the read fails or another tab
+        // pruned this daily, the save decision still has the counted win.
+        const saved = latest() ?? rejected?.stored;
         if (!saved) return;
-        const update = call<'progress' | 'clock' | 'win' | null>('follow', { seen, saved, rejected });
+        const update = call<'progress' | 'clock' | 'win' | null>('follow', { seen, saved, rejected: rejected?.attempted });
         if (!update) return;
         // Share the counted result without letting a stale tab edit the win.
         if (update === 'win') return saved;

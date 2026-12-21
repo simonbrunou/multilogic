@@ -6,7 +6,7 @@ import type { GameStore } from '../game.svelte';
 import { locale } from '../i18n';
 import { generateInstance } from '../load-instance';
 import { decodeShare, shareText } from '../share';
-import { browserStorage, type Board, type Snapshot } from '../storage';
+import { browserStorage, type Board, type RejectedEdit, type Snapshot } from '../storage';
 import type { GrecoStore } from './greco.svelte';
 import { liveClock } from './live-clock';
 
@@ -57,7 +57,7 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     }
     solved = next.solved;
     // A storage event can arrive while a successful save is returning too.
-    follow(collision ? next : undefined);
+    follow(collision ? { attempted: next, stored: collision } : undefined);
     // A competing edit can turn an attempted win back into an active game.
     if (solved) leaveClock();
     // An intervening Undo can supersede a rejected finish without a restore.
@@ -86,10 +86,13 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     return collision;
   }
 
-  function follow(rejected?: Snapshot) {
+  function follow(rejected?: RejectedEdit) {
     if (loading || error || !board) return;
     try {
       const win = active?.slot?.follow(save => {
+        // A rejected finish stopped the display while the save was waiting.
+        // Include that time before restore starts the clock at the new position.
+        if (clock && rejected && !save.recorded) store.resumeTimer();
         const elapsedMs = save.recorded ? save.elapsedMs : Math.max(save.elapsedMs, store.elapsedNow());
         store.restore({ ...save, elapsedMs });
         if (save.recorded) {

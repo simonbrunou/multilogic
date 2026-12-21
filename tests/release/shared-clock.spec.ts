@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { board, date, holdSave, nearlyFinished, oneDigitLeft, original, saveOrder, wins } from './session-fixtures';
+import { board, date, holdSave, nearlyFinished, oneDigitLeft, original, saveOrder, shareWinningTime, wins } from './session-fixtures';
 import type { SavedGreco } from '../../src/lib/storage';
 
 test.use({ serviceWorkers: 'block' });
@@ -11,16 +11,6 @@ async function resumeDaily(page: Page) {
   await page.clock.setFixedTime(new Date(date + 'T12:00:00Z'));
   await nearlyFinished(page, slot, 'daily', 0);
   await page.goto(url);
-}
-
-async function shareWinningTime(page: Page) {
-  await page.evaluate(() => {
-    Object.defineProperty(navigator, 'clipboard', {
-      value: { writeText: async (text: string) => { document.body.dataset.shared = text; } }
-    });
-  });
-  await page.locator('.solved button').click();
-  return page.locator('body').getAttribute('data-shared');
 }
 
 for (const order of ['before', 'after']) {
@@ -391,7 +381,7 @@ test('a denied lock query still allows a saved move and a clock correction', asy
   context.on('weberror', event => errors.push(event.error().message));
   await context.addInitScript(() => {
     if (!navigator.locks) return;
-    navigator.locks.query = async () => {
+    LockManager.prototype.query = async () => {
       document.body.dataset.denied = 'true';
       throw new DOMException('Denied', 'SecurityError');
     };
