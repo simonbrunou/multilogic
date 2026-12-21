@@ -88,3 +88,21 @@ it('rejects a corrupt numeric save and can start a new board in its slot', async
   await slot.persist(start, 'new');
   expect(storage.loadGame(sudoku)).toEqual(start);
 });
+
+it('does not reapply a flushed edit when a suspended page regains the lock', async () => {
+  const storage = memory();
+  storage.saveGame(sudoku, start);
+  const slot = storage.open(sudoku, 'sudoku', true);
+  const page = new EventTarget();
+  let release!: () => void;
+  const lock = new Promise<void>(resolve => { release = resolve; });
+  vi.stubGlobal('window', page);
+  vi.stubGlobal('navigator', { locks: { request: (_key: string, commit: () => void) => lock.then(commit) } });
+  const queued = slot.persist({ ...start, hintsUsed: 5 }, 'edit');
+  page.dispatchEvent(new Event('pagehide'));
+  expect(storage.loadGame(sudoku)?.hintsUsed).toEqual(5);
+  storage.saveGame(sudoku, { ...start, hintsUsed: 6 });
+  release();
+  await queued;
+  expect(storage.loadGame(sudoku)?.hintsUsed).toEqual(6);
+});

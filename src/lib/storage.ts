@@ -54,21 +54,20 @@ interface Write { save: Snapshot; count: boolean }
 // A page can unload while the lock is pending. Finish that write synchronously
 // on pagehide, and never apply it again if the browser restores the page.
 async function writeBeforeExit(commit: () => Snapshot | null): Promise<Snapshot | null> {
-  if (typeof window === 'undefined') return commit();
   let result: Snapshot | null | undefined;
   function apply() {
     if (result === undefined) result = commit();
     return result;
   }
   try {
-    if (navigator.locks) {
-      window.addEventListener('pagehide', apply, { once: true });
+    if (globalThis.navigator?.locks) {
+      globalThis.window?.addEventListener('pagehide', apply, { once: true });
       return await navigator.locks.request('ml:save', apply);
     }
   } catch (e) {
     if (!(e instanceof DOMException)) throw e;
   } finally {
-    window.removeEventListener('pagehide', apply);
+    globalThis.window?.removeEventListener('pagehide', apply);
   }
   return apply();
 }
