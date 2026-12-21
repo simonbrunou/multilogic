@@ -86,6 +86,60 @@ it('can resume a Greco-Latin board saved while a second tab was generating it', 
   expect(storage.loadGame(greco)).toEqual(updated);
 });
 
+it('rejects stale edits to the same unfinished board until the tab refreshes', async () => {
+  const storage = memory();
+  storage.saveGame(sudoku, start);
+  const older = storage.open(sudoku, 'sudoku', true);
+  const current = storage.open(sudoku, 'sudoku', true);
+  const move = { ...start, notes: [], hintsUsed: start.hintsUsed + 1 };
+  await current.persist(move, 'edit');
+  const collision = await older.persist({ ...start, elapsedMs: 12000 }, 'edit');
+  expect(collision).toEqual(move);
+  await older.persist({ ...start, cells: Array(81).fill(0) }, 'edit');
+  expect(storage.loadGame(sudoku)).toEqual(move);
+  expect(older.refresh()).toEqual(move);
+  await older.persist({ ...move, notes: start.notes }, 'edit');
+  expect(storage.loadGame(sudoku)).toEqual({ ...move, notes: start.notes });
+});
+
+it('ignores a no-op edit and lets another tab keep playing after a clock-only save', async () => {
+  const storage = memory();
+  storage.saveGame(greco, symbols);
+  const first = storage.open(greco, 'grecolatin', true);
+  const other = storage.open(greco, 'grecolatin', true);
+  const later = { ...symbols, elapsedMs: symbols.elapsedMs + 5000 };
+  await first.persist(later, 'edit');
+  expect(storage.loadGame(greco)).toEqual(symbols);
+  await first.persist(later, 'leave');
+  expect(storage.loadGame(greco)).toEqual(later);
+  await other.persist({ ...symbols, hintsUsed: 7 }, 'edit');
+  expect(storage.loadGame(greco)).toEqual({ ...later, hintsUsed: 7 });
+});
+
+it('waits for queued edits before loading a save from another tab', async () => {
+  const storage = memory();
+  storage.saveGame(sudoku, start);
+  const slot = storage.open(sudoku, 'sudoku', true);
+  let release!: () => void;
+  const lock = new Promise<void>(resolve => { release = resolve; });
+  vi.stubGlobal('navigator', { locks: { request: (_key: string, commit: () => void) => lock.then(commit) } });
+  const edit = slot.persist({ ...start, notes: [] }, 'edit');
+  const updated = { ...start, hintsUsed: 5 };
+  storage.saveGame(sudoku, updated);
+  const restore = vi.fn();
+  slot.follow(restore);
+  expect(restore).not.toHaveBeenCalled();
+  release();
+  expect(await edit).toEqual(updated);
+  expect(() => slot.follow(() => { throw new Error('invalid cells'); })).toThrow('invalid cells');
+  expect(slot.saved).toEqual(start);
+  slot.follow(restore);
+  slot.follow(restore);
+  expect(restore).toHaveBeenCalledExactlyOnceWith(updated);
+  expect(slot.saved).toEqual(updated);
+  expect(storage.loadGame(sudoku)).toEqual(updated);
+});
+
 it('denied reads and writes leave the game playable and keep statistics unchanged', async () => {
   const denied = () => { throw new DOMException('disabled', 'SecurityError'); };
   vi.stubGlobal('localStorage', { getItem: denied, setItem: denied, removeItem: denied });

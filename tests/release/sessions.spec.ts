@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import type { SavedGame } from '../../src/lib/storage';
+import type { SavedGame, SavedGreco } from '../../src/lib/storage';
 
 const date = '2026-12-20';
 const saves = JSON.parse(readFileSync('tests/compat/saves.json', 'utf8'));
@@ -16,7 +16,7 @@ async function nearlyFinished(page: Page, slot: string, difficulty: string) {
   }, { slot, data });
 }
 
-async function board(page: Page, slot: string): Promise<SavedGame> {
+async function board<T = SavedGame>(page: Page, slot: string): Promise<T> {
   return page.evaluate(k => JSON.parse(localStorage.getItem('ml:game:' + k)!).data, slot);
 }
 
@@ -25,6 +25,51 @@ async function wins(page: Page, difficulty: string): Promise<number> {
 }
 
 test.use({ serviceWorkers: 'block' });
+
+test('a failed Greco-Latin hint in another tab keeps both halves and the latest move', async ({ context, page }) => {
+  const slot = 'daily:grecolatin:2026-12-17';
+  const url = '/daily/grecolatin#grecolatin:2026-12-17';
+  const saved = () => board<SavedGreco>(page, slot);
+  await page.goto(url);
+  await page.locator('[data-cell="17"]').click();
+  await page.locator('.sym-btn').nth(1).click();
+  await page.locator('.let-btn').nth(4).click();
+  await expect.poll(async () => (await saved()).letters[17]).toBe(4);
+  const other = await context.newPage();
+  await other.goto(url);
+  await expect(other.locator('[data-cell="17"]')).toHaveAccessibleName(/E2$/);
+  await page.locator('[data-cell="0"]').click();
+  await page.locator('.sym-btn').first().click();
+  await expect.poll(async () => (await saved()).digits[0]).toBe(0);
+  await other.locator('.hint-btn').click();
+  await other.evaluate(() => navigator.locks.request('ml:save', () => {}));
+  expect((await saved()).hintsUsed).toBe(0);
+  expect((await saved()).digits[0]).toBe(0);
+  await expect(other.locator('[data-cell="0"] .digit-token')).toHaveText('1');
+  await page.reload();
+  await expect(page.locator('[data-cell="0"] .digit-token')).toHaveText('1');
+  await expect(page.locator('[data-cell="17"]')).toHaveAccessibleName(/E2$/);
+});
+
+test('tabs on an unfinished Sudoku share moves and keep the selected cell and notes mode', async ({ context, page }) => {
+  const url = '/daily/sudoku#sudoku:' + date;
+  const slot = 'daily:sudoku:' + date;
+  await page.goto(url);
+  await page.locator('[data-cell="0"]').click();
+  const other = await context.newPage();
+  await other.goto(url);
+  await other.getByRole('button', { name: /notes/i }).click();
+  await other.locator('[data-cell="1"]').click();
+  await page.keyboard.press('8');
+  await expect(other.locator('[data-cell="0"]')).toHaveText('8');
+  await other.keyboard.press('1');
+  await expect.poll(async () => (await board(page, slot)).notes).toEqual([[1, [1]]]);
+  await expect(page.locator('[data-cell="1"]')).toHaveText('1');
+  await page.keyboard.press('Backspace');
+  await expect.poll(async () => (await board(page, slot)).cells[0]).toBe(0);
+  await expect(other.locator('[data-cell="0"]')).toHaveText('');
+  expect((await board(page, slot)).notes).toEqual([[1, [1]]]);
+});
 
 for (const [slot, url, difficulty] of [
   ['daily:sudoku:' + date, '/daily/sudoku#sudoku:' + date, 'daily'],

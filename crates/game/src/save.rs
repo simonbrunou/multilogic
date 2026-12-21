@@ -92,6 +92,24 @@ impl Save {
             && self.difficulty == other.difficulty
             && self.instance == other.instance
     }
+
+    fn same_play(&self, other: &Self) -> bool {
+        self.same_board(other)
+            && self.progress == other.progress
+            && self.hints_used == other.hints_used
+            && self.solved == other.solved
+            && self.recorded == other.recorded
+    }
+
+    /// Only refresh a shared, unfinished board. A timer update alone must
+    /// not clear the local undo history.
+    pub fn can_follow(&self, latest: &Self) -> bool {
+        !self.solved
+            && !latest.solved
+            && self.recorded == latest.recorded
+            && self.same_board(latest)
+            && !self.same_play(latest)
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -124,27 +142,26 @@ impl Checkpoint {
             mut next,
             reason,
         } = self;
-        // A late worker or a closing tab must not replace another tab's edits.
-        if reason != Reason::Edit && stored != seen {
-            return None;
-        }
-        if reason != Reason::New {
-            if let Some(latest) = &stored {
-                if !latest.same_board(&next)
-                    || (latest.recorded && !seen.as_ref().is_some_and(|s| s.recorded))
-                    || (latest.solved && stored != seen)
-                {
-                    return None;
+        // Never overwrite progress this tab did not see, or recreate a slot
+        // pruned elsewhere. A different elapsed time alone is safe to merge.
+        match (&seen, &stored) {
+            (None, None) => {}
+            (Some(prior), Some(latest)) if prior.same_play(latest) => {
+                if reason != Reason::New {
+                    if !latest.same_board(&next) {
+                        return None;
+                    }
+                    next.elapsed_ms = next.elapsed_ms.max(latest.elapsed_ms);
                 }
-            } else if seen.is_some() {
-                // A daily pruned elsewhere must not reappear on navigation.
-                return None;
             }
+            _ => return None,
         }
         let recorded = reason != Reason::New && seen.is_some_and(|s| s.recorded);
         let count = next.solved && !recorded;
         next.recorded = recorded || count;
-        if Some(&next) == stored.as_ref() {
+        if stored.as_ref().is_some_and(|latest| {
+            next == *latest || (reason == Reason::Edit && next.same_play(latest))
+        }) {
             return None;
         }
         Some(Write { save: next, count })
@@ -213,12 +230,30 @@ mod tests {
         let start = game();
         let mut newer = game();
         newer.hints_used += 1;
+        assert!(start.can_follow(&newer));
+        assert!(write(&start, &newer, game(), Reason::Edit).is_none());
         assert!(write(&start, &newer, game(), Reason::Leave).is_none());
         assert!(write(&start, &newer, game(), Reason::New).is_none());
         newer.instance = "replacement".into();
+        assert!(!start.can_follow(&newer));
         assert!(write(&start, &newer, game(), Reason::Edit).is_none());
         let fresh = write(&start, &start, newer, Reason::New).unwrap();
         assert!(!fresh.save.recorded && !fresh.count);
+    }
+
+    #[test]
+    fn closing_a_tab_keeps_undo_in_the_other_tab_and_cannot_rewind_its_timer() {
+        let start = game();
+        let mut later = game();
+        later.elapsed_ms += 1000;
+        assert!(!start.can_follow(&later));
+        assert!(write(&start, &start, later.clone(), Reason::Edit).is_none());
+        assert!(write(&start, &later, start.clone(), Reason::Leave).is_none());
+        let mut edit = game();
+        edit.hints_used += 1;
+        let saved = write(&start, &later, edit, Reason::Edit).unwrap();
+        assert_eq!(saved.save.elapsed_ms, later.elapsed_ms);
+        assert!(start.can_follow(&saved.save));
     }
 
     #[test]

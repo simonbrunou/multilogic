@@ -1,60 +1,17 @@
 import { untrack } from 'svelte';
 import { SvelteDate } from 'svelte/reactivity';
 import type { Difficulty, PuzzleType } from '../../engine/core/types';
-import { deserializeInstance } from '../../engine/puzzles/grecolatin/rules';
 import { daily, todayISO } from '../daily';
-import { GameStore } from '../game.svelte';
+import type { GameStore } from '../game.svelte';
 import { locale } from '../i18n';
 import { generateInstance } from '../load-instance';
 import { decodeShare, shareText } from '../share';
-import { browserStorage, type SavedGame, type SavedGreco } from '../storage';
-import { GrecoStore } from './greco.svelte';
-import { PLAY_UI } from './registry';
+import { browserStorage, type Board, type Snapshot } from '../storage';
+import type { GrecoStore } from './greco.svelte';
 
-type Board = { instance: string; solution: string };
 type Route = { type: PuzzleType; hash?: string };
 type Storage = NonNullable<ReturnType<typeof browserStorage>>;
 type Slot = ReturnType<Storage['open']>;
-
-function loadNumbers(store: GameStore, type: PuzzleType, board: Board, save?: SavedGame) {
-  const game = PLAY_UI[type]!.makeGame(board.instance, board.solution);
-  if (save) game.restore(save.cells, save.notes);
-  store.load(game, save?.elapsedMs, save?.hintsUsed);
-}
-
-function load(store: GameStore | GrecoStore, type: PuzzleType, board: Board, save?: SavedGame | SavedGreco) {
-  if (store instanceof GrecoStore) {
-    const { n, digitClues, letterClues } = deserializeInstance(board.instance);
-    store.load(n, digitClues, letterClues);
-    if (save && 'digits' in save) {
-      store.restoreState(save.digits, save.letters, save.elapsedMs);
-      store.hintsUsed = save.hintsUsed;
-    }
-  } else {
-    loadNumbers(store, type, board, save && 'cells' in save ? save : undefined);
-  }
-  if (save?.solved) store.stopTimer();
-}
-
-function snapshot(
-  store: GameStore | GrecoStore, type: PuzzleType, difficulty: string, board: Board
-): SavedGame | SavedGreco {
-  const common = {
-    difficulty, instance: board.instance, elapsedMs: store.elapsedMs,
-    hintsUsed: store.hintsUsed, recorded: false
-  };
-  if (store instanceof GrecoStore) {
-    const { valid, complete } = store.result;
-    return {
-      ...common, type: 'grecolatin', digits: store.digits, letters: store.letters,
-      solved: valid && complete
-    };
-  }
-  const game = store.game!;
-  const notes: SavedGame['notes'] = [];
-  game.notes.forEach((digits, i) => { if (digits.size) notes.push([i, [...digits]]); });
-  return { ...common, type, solution: board.solution, cells: game.cells, notes, solved: game.isSolved() };
-}
 
 /** Bind the active route to one board, one save slot and at most one worker. */
 export function playSession(store: GameStore | GrecoStore, route: () => Route | null) {
@@ -74,19 +31,34 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     if (!active || !board) return;
     const current = ++revision;
     const target = active.link ? 'daily' : difficulty;
-    const next = snapshot(store, active.type, target, board);
+    const next = store.snapshot(board, target);
     if (!next.solved && reason !== 'leave') solved = false;
     const collision = await active.slot?.persist(next, reason);
     // Let the save finish before offering to share or start another game.
-    if (revision === current && reason !== 'leave') solved = next.solved;
+    if (revision === current && reason !== 'leave') {
+      solved = next.solved;
+      if (reason === 'edit' && collision) follow();
+    }
     return collision;
   }
 
-  function resume(save: SavedGame | SavedGreco): boolean {
+  function follow() {
+    if (loading || error || !board) return;
+    try {
+      active?.slot?.follow(save => {
+        store.restore(save);
+        solved = save.solved;
+      });
+    } catch { /* An invalid save from another tab does not replace this game. */ }
+  }
+
+  function resume(save: Snapshot): boolean {
     if (!active) return false;
     try {
-      const current = { instance: save.instance, solution: 'solution' in save ? save.solution : '' };
-      load(store, active.type, current, save);
+      const current = { type: active.type, instance: save.instance, solution: 'solution' in save ? save.solution : '' };
+      store.loadBoard(current);
+      store.restore(save);
+      if (save.solved) store.stopTimer();
       if (!active.link) difficulty = save.difficulty as Difficulty;
       board = current;
       solved = save.solved;
@@ -116,8 +88,9 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
       const timeout = link || type === 'grecolatin' ? 6000 : 4000;
       const next = await generateInstance(type, band, seed, timeout, signal);
       if (signal.aborted) return;
-      load(store, type, next);
-      board = next;
+      const current = { type, ...next };
+      store.loadBoard(current);
+      board = current;
       // Generation can finish after another tab has saved this slot.
       const collision = await persist('new');
       if (signal.aborted) return;
@@ -142,10 +115,13 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     if (link) storage?.pruneDailies([today, date]);
     const slot = storage?.open(link?.slot ?? 'play:' + type, type, !!link);
     active = { type, slot, link };
+    const sync = (event: StorageEvent) => { if (event.key === slot?.key) follow(); };
+    window.addEventListener('storage', sync);
     error = false;
     store.onEdit = () => { void persist('edit'); };
     if (!slot?.saved || !resume(slot.saved)) void newGame(link ? 'medium' : 'easy');
     return () => {
+      window.removeEventListener('storage', sync);
       request?.abort();
       store.stopTimer();
       store.onEdit = undefined;

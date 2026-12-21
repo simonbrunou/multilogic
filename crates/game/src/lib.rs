@@ -60,6 +60,7 @@ enum Seed {
 #[serde(tag = "op", content = "args", rename_all = "camelCase")]
 enum Request {
     Resume(serde_json::Value, Puzzle, bool),
+    Follow(Box<(save::Save, save::Save)>),
     Checkpoint(Box<save::Checkpoint>),
     Stale(String, Vec<String>, serde_json::Value),
     Stats(serde_json::Value, Option<u64>),
@@ -133,6 +134,7 @@ pub fn dispatch(json: &[u8]) -> Result<String, String> {
     let request = serde_json::from_slice(json).map_err(|e| e.to_string())?;
     match request {
         Request::Resume(data, puzzle, daily) => encode(save::Save::resume(data, puzzle, daily)),
+        Request::Follow(saves) => encode(saves.0.can_follow(&saves.1)),
         Request::Checkpoint(checkpoint) => encode(checkpoint.decide()),
         Request::Stale(slot, keep, data) => encode(save::stale(&slot, &keep, &data)),
         Request::Stats(data, ms) => {

@@ -46,7 +46,8 @@ export interface Settings {
 
 const DEFAULT_SETTINGS: Settings = { highlightErrors: true, autoNotes: false, theme: 'light' };
 
-type Snapshot = SavedGame | SavedGreco;
+export type Snapshot = SavedGame | SavedGreco;
+export type Board = { type: PuzzleType; instance: string; solution: string };
 type Reason = 'new' | 'edit' | 'leave';
 interface Write { save: Snapshot; count: boolean }
 
@@ -105,6 +106,7 @@ export function createStorage(backend: StorageLike) {
   function open(slot: string, type: PuzzleType, daily: boolean) {
     const latest = () => call<Snapshot | null>('resume', [loadGame(slot), type, daily]);
     let seen = latest();
+    let pending = 0;
 
     function commit(next: Snapshot, reason: Reason): Snapshot | null {
       const stored = latest();
@@ -117,10 +119,25 @@ export function createStorage(backend: StorageLike) {
     }
 
     return {
+      key: 'ml:game:' + slot,
       get saved() { return seen; },
       refresh() { seen = latest(); return seen; },
-      persist(next: Snapshot, reason: Reason) {
-        return writeBeforeExit(() => commit(next, reason));
+      follow(restore: (snapshot: Snapshot) => void) {
+        // A queued edit still belongs to the board that produced it. Advance
+        // the snapshot only after the last write and a successful restore.
+        if (pending || !seen) return;
+        const saved = latest();
+        if (!saved || !call<boolean>('follow', [seen, saved])) return;
+        restore(saved);
+        seen = saved;
+      },
+      async persist(next: Snapshot, reason: Reason) {
+        pending++;
+        try {
+          return await writeBeforeExit(() => commit(next, reason));
+        } finally {
+          pending--;
+        }
       }
     };
   }
