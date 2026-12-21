@@ -1,8 +1,31 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { GameStore } from '../../src/lib/game.svelte';
 import { GrecoStore } from '../../src/lib/play/greco.svelte';
 import type { Board, SavedGame, SavedGreco } from '../../src/lib/storage';
 import saves from '../compat/saves.json';
+
+test('a clock correction keeps time already displayed until a new board starts', () => {
+  vi.useFakeTimers();
+  const { instance, solution } = saves['daily:sudoku:2026-12-20'].data;
+  const store = new GameStore();
+  try {
+    store.loadBoard({ type: 'sudoku', instance, solution });
+    vi.advanceTimersByTime(2000);
+    expect(store.elapsedMs).toBe(2000);
+    vi.setSystemTime(Date.now() - 1500);
+    vi.advanceTimersByTime(250);
+    expect(store.elapsedMs).toBe(2000);
+    vi.advanceTimersByTime(1500);
+    expect(store.elapsedMs).toBe(2250);
+    vi.advanceTimersByTime(80);
+    expect(store.elapsedNow()).toBe(2330);
+    store.loadBoard({ type: 'sudoku', instance, solution });
+    expect(store.elapsedMs).toBe(0);
+  } finally {
+    store.stopTimer();
+    vi.useRealTimers();
+  }
+});
 
 for (const type of ['sudoku', 'tectonic', 'kakuro', 'yakuso'] as const) {
   test(type + ' replaces local edits with the complete version 3 snapshot', () => {

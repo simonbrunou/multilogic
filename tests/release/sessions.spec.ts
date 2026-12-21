@@ -6,10 +6,10 @@ const date = '2026-12-20';
 const saves = JSON.parse(readFileSync('tests/compat/saves.json', 'utf8'));
 const original: SavedGame = saves['daily:sudoku:' + date].data;
 
-async function nearlyFinished(page: Page, slot: string, difficulty: string) {
+async function nearlyFinished(page: Page, slot: string, difficulty: string, elapsedMs = original.elapsedMs) {
   const cells = Array.from(original.solution, Number);
   cells[0] = 0;
-  const data = { ...original, cells, notes: [], difficulty };
+  const data = { ...original, cells, notes: [], difficulty, elapsedMs };
   await page.goto('/');
   await page.evaluate(({ slot, data }) => {
     localStorage.setItem('ml:game:' + slot, JSON.stringify({ version: 3, data }));
@@ -25,6 +25,44 @@ async function wins(page: Page, difficulty: string): Promise<number> {
 }
 
 test.use({ serviceWorkers: 'block' });
+
+for (const type of ['sudoku', 'grecolatin']) {
+  test(type + ' shared edits keep the longer timer in both tabs', async ({ context, page }) => {
+    const url = '/daily/' + type + '#' + type + ':' + date;
+    const slot = 'daily:' + type + ':' + date;
+    await page.clock.setFixedTime(new Date(date + 'T12:00:00Z'));
+    if (type === 'sudoku') await nearlyFinished(page, slot, 'daily', 0);
+    await page.goto(url);
+    const cell = page.locator('[data-cell="0"]');
+    await cell.click();
+    await page.clock.setFixedTime(new Date(date + 'T12:00:30Z'));
+    await expect(page.getByRole('timer')).toContainText('0:30');
+    const later = await context.newPage();
+    await later.goto(url);
+    const remote = later.locator('[data-cell="0"]');
+    await remote.click();
+    await expect(later.getByRole('timer')).toContainText('0:00');
+    if (type === 'sudoku') await later.keyboard.press('1');
+    else await later.locator('.sym-btn').first().click();
+    await expect(type === 'sudoku' ? cell : cell.locator('.digit-token')).toHaveText('1');
+    await expect(page.getByRole('timer')).toContainText('0:30');
+
+    if (type === 'sudoku') await page.keyboard.press('2');
+    else await page.locator('.sym-btn').nth(1).click();
+    await expect(type === 'sudoku' ? remote : remote.locator('.digit-token')).toHaveText('2');
+    await expect(later.getByRole('timer')).toContainText('0:30');
+    expect((await board(page, slot)).elapsedMs).toBe(30000);
+    if (type === 'sudoku') {
+      await page.keyboard.press(original.solution[0]);
+      await expect(page.locator('.solved')).toBeVisible();
+      await page.reload();
+      await expect(page.locator('.solved')).toBeVisible();
+      const stats = await page.evaluate(() => JSON.parse(localStorage.getItem('ml:stats')!)['sudoku:daily']);
+      expect(stats).toEqual({ solved: 1, totalMs: 30000, bestMs: 30000 });
+    }
+    await expect(page.getByRole('timer')).toContainText('0:30');
+  });
+}
 
 test('a failed Greco-Latin hint in another tab keeps both halves and the latest move', async ({ context, page }) => {
   const slot = 'daily:grecolatin:2026-12-17';

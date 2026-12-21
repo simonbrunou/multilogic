@@ -46,7 +46,8 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     if (loading || error || !board) return;
     try {
       active?.slot?.follow(save => {
-        store.restore(save);
+        const elapsedMs = Math.max(save.elapsedMs, store.elapsedNow());
+        store.restore({ ...save, elapsedMs });
         solved = save.solved;
       });
     } catch { /* An invalid save from another tab does not replace this game. */ }
