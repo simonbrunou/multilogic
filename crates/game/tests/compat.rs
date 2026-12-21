@@ -27,5 +27,5 @@ fn original_boards() {
         assert_eq!(board.achieved_difficulty, row.achieved);
         count += 1;
     }
-    assert_eq!(count, 15);
+    assert_eq!(count, 20);
 }

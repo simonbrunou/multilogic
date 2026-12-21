@@ -1,8 +1,10 @@
 //! Deterministic game rules. Call the typed API directly or use the same
 //! JSON protocol in native replay, WebAssembly and browser tests.
 pub mod grecolatin;
+pub mod kakuro;
 mod model;
 mod rng;
+mod search;
 pub mod techniques;
 pub mod tectonic;
 #[cfg(target_arch = "wasm32")]
@@ -18,6 +20,7 @@ pub fn generate(puzzle: Puzzle, difficulty: Band, seed: &str) -> Result<Board, S
     match puzzle {
         Puzzle::Yakuso => yakuso::generate(rng, difficulty)?.board(","),
         Puzzle::Tectonic => tectonic::generate(rng, difficulty)?.board(","),
+        Puzzle::Kakuro => kakuro::generate(rng, difficulty)?.board(","),
         Puzzle::Grecolatin => {
             let g = grecolatin::generate(rng, difficulty, 5)?;
             Ok(Board {
@@ -60,6 +63,14 @@ enum Request {
     GrecoHint(grecolatin::Instance, Vec<i16>),
     GrecoValidate(usize, Vec<u8>),
     GrecoMerge(grecolatin::Instance, Vec<i16>),
+    KakuroRuns(usize, usize, Vec<bool>, kakuro::Direction),
+    KakuroFill(kakuro::Instance, Rng),
+    KakuroClues(kakuro::Instance, Vec<u8>),
+    KakuroChoices(kakuro::Constraint, Vec<u8>),
+    KakuroPosition(kakuro::Instance),
+    KakuroTrace(kakuro::Instance),
+    KakuroStep(kakuro::Instance, techniques::Position, usize),
+    KakuroSolved(kakuro::Instance, techniques::Position),
 }
 
 fn encode(value: impl Serialize) -> Result<String, String> {
@@ -74,6 +85,14 @@ pub fn dispatch(json: &[u8]) -> Result<String, String> {
         Request::Draw(mut rng) => encode((rng.word(), rng)),
         Request::Shuffle(mut rng, n) => encode((rng.order(n), rng)),
         Request::Build(puzzle, mut rng, band, single, size) => match puzzle {
+            Puzzle::Kakuro => {
+                let game = if single {
+                    kakuro::candidate(&mut rng, size.unwrap_or((6, 6)))
+                } else {
+                    kakuro::generate(&mut rng, band)
+                };
+                encode((game, rng))
+            }
             Puzzle::Grecolatin => encode((
                 grecolatin::generate(&mut rng, band, size.map_or(5, |s| s.0)),
                 rng,
@@ -121,5 +140,16 @@ pub fn dispatch(json: &[u8]) -> Result<String, String> {
         Request::GrecoHint(p, cells) => encode(p.merge(&cells).suggest()),
         Request::GrecoValidate(n, cells) => encode(grecolatin::validate_grid(n, &cells)),
         Request::GrecoMerge(p, cells) => encode(p.merge(&cells).cells()),
+        Request::KakuroRuns(w, h, black, dir) => encode(kakuro::runs(w, h, &black, dir)),
+        Request::KakuroFill(p, mut rng) => encode((p.fill(&mut rng), rng)),
+        Request::KakuroClues(p, grid) => encode(p.derive_clues(&grid)),
+        Request::KakuroChoices(run, grid) => encode(run.choices(&grid)),
+        Request::KakuroPosition(p) => encode(kakuro::Layout::new(&p, true).position()),
+        Request::KakuroTrace(p) => encode(kakuro::Layout::new(&p, true).trace()),
+        Request::KakuroStep(p, mut position, rank) => {
+            let changed = kakuro::Layout::new(&p, true).step(&mut position, rank);
+            encode((changed, position))
+        }
+        Request::KakuroSolved(p, pos) => encode(kakuro::Layout::new(&p, true).solved(&pos)),
     }
 }

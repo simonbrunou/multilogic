@@ -148,14 +148,9 @@ impl Layout {
     }
 
     fn search(&self, grid: &mut [u8], limit: usize, rng: Option<&mut Rng>) -> Solved {
-        let mut search = Search {
-            layout: self,
-            result: Solved::default(),
-            limit,
-            rng,
-        };
-        search.visit(grid, 0);
-        search.result
+        crate::search::ordered(grid, &self.sizes, limit, rng, |g, i, d| {
+            self.peers[i].iter().all(|&j| g[j] != d)
+        })
     }
 
     // Numeric region ids define the order of JS Object.values.
@@ -258,47 +253,6 @@ impl Layout {
 
     fn rate(&self, givens: &[u8]) -> Band {
         self.trace(givens).band(2, 4, 3)
-    }
-}
-
-struct Search<'a> {
-    layout: &'a Layout,
-    limit: usize,
-    result: Solved,
-    rng: Option<&'a mut Rng>,
-}
-
-impl Search<'_> {
-    fn visit(&mut self, grid: &mut [u8], mut i: usize) {
-        if self.result.count >= self.limit {
-            return;
-        }
-        while i < grid.len() && grid[i] != 0 {
-            i += 1;
-        }
-        if i == grid.len() {
-            self.result.record(grid);
-            return;
-        }
-        // Shuffle every digit before rejecting those already used. Even
-        // dead ends consume the original draws when filling a layout.
-        let mut digits = [1, 2, 3, 4, 5];
-        let values = &mut digits[..self.layout.sizes[i]];
-        if let Some(rng) = &mut self.rng {
-            rng.shuffle(values);
-        }
-        let valid = self.layout.candidates(grid, i);
-        for &d in values.iter() {
-            if !valid.contains(d) {
-                continue;
-            }
-            grid[i] = d;
-            self.visit(grid, i + 1);
-            grid[i] = 0;
-            if self.result.count >= self.limit {
-                break;
-            }
-        }
     }
 }
 

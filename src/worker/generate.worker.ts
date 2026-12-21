@@ -11,7 +11,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
   const ctrl = new AbortController();
   controllers.set(req.id, ctrl);
   try {
-    if (req.puzzle === 'yakuso' || req.puzzle === 'tectonic' || req.puzzle === 'grecolatin') {
+    if (req.puzzle !== 'sudoku') {
       const { call } = await import('#game');
       if (ctrl.signal.aborted) return;
       const board = call<Omit<ResultResponse, 'kind' | 'id'>>('generate', [req.puzzle, req.difficulty, req.seed]);

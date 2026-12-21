@@ -55,6 +55,13 @@ impl Trace {
 pub struct Digits(u16);
 
 impl Digits {
+    pub fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    pub fn intersection(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
     pub fn through(max: usize) -> Self {
         Self((2 << max) - 2)
     }
