@@ -46,3 +46,27 @@ it('rejects invalid replay requests', async () => {
   await expect(replay('sudoku', 'daily', 'today')).rejects.toThrow('YYYY-MM-DD');
   await expect(replay('sudoku', 'expert', '0', ['erase:100'])).rejects.toThrow('Index outside board');
 });
+
+it('replays Greco-Latin symbols independently and keeps the given after clearing a cell', async () => {
+  const tryMoves = (...actions: string[]) => replay('grecolatin', 'daily', '2026-12-20', actions);
+  const half = await tryMoves('digit:0:1');
+  expect(half.cells[0]).toBe(0);
+  expect(half).toHaveProperty('validation.score', 4 / 25);
+  expect(half).toHaveProperty('digits.0', 0);
+  expect(half).toHaveProperty('letters.0', -1);
+  const pair = await tryMoves('digit:0:1', 'letter:0:A');
+  expect(pair.cells[0]).toBe(1);
+  expect(pair).toMatchObject({ validation: { score: 5 / 25 } });
+  expect(await tryMoves('digit:0:1', 'letter:0:A', 'undo')).toEqual(half);
+  expect(await tryMoves('letter:5:E', 'clear:5')).toEqual(await tryMoves());
+  await expect(tryMoves('digit:0:6')).rejects.toThrow('Invalid action');
+  await expect(tryMoves('letter:25:A')).rejects.toThrow('Index outside board');
+});
+
+it('replays successive Greco-Latin hints without picking the same symbol twice', async () => {
+  const from = (count: number) => replay('grecolatin', 'daily', '2026-12-20', Array(count).fill('hint'));
+  const original = await from(0);
+  const first = await from(1);
+  expect(first.hint).not.toEqual(original.hint);
+  expect(await from(2)).not.toEqual(first);
+});

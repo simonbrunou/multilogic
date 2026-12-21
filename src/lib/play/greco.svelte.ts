@@ -1,25 +1,11 @@
 import { Clock } from './clock.svelte';
-import { call } from '#game';
-import { toValidation, validateGrid, type ValidationResult, type WireValidation } from '../../engine/puzzles/grecolatin/rules';
+import { grecoStep, type GrecoAction, type GrecoView } from './greco-game';
+import { toValidation, validateGrid, type ValidationResult } from '../../engine/puzzles/grecolatin/rules';
 import type { GrecoLatinInstance } from '../../engine/puzzles/grecolatin/types';
-
-type Action =
-  | { kind: 'start' | 'undo' | 'hint' }
-  | { kind: 'restore'; digits: number[]; letters: number[] }
-  | { kind: 'clear'; index: number }
-  | { kind: 'digit' | 'letter'; index: number; value: number };
-
-interface View {
-  history: { cells: [number | null, number | null][] };
-  cells: number[];
-  result: WireValidation;
-  canUndo: boolean;
-  hint: number | null;
-}
 
 export class GrecoStore extends Clock {
   private board = $state.raw<GrecoLatinInstance>({ n: 5, digitClues: [], letterClues: [] });
-  private view = $state.raw<View | null>(null);
+  private view = $state.raw<GrecoView | null>(null);
   selected = $state<number | null>(null);
   get n(): number { return this.board.n; }
   get digitClues(): (number | null)[] { return this.board.digitClues; }
@@ -36,9 +22,8 @@ export class GrecoStore extends Clock {
     return result ? toValidation(result) : validateGrid(this.n, []);
   }
 
-  private apply(action: Action): void {
-    const prior = action.kind === 'start' ? null : this.view?.history;
-    const view = call<View>('grecoPlay', [this.board, prior, action]);
+  private apply(action: GrecoAction): void {
+    const view = grecoStep(this.board, this.view, action);
     this.view = view;
     if (action.kind === 'start' || action.kind === 'restore') return;
     if (view.hint !== null) {

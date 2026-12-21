@@ -1,7 +1,7 @@
 import { createPrng } from '../src/engine/core/prng';
 import { isDifficulty, PUZZLE_TYPES, type PuzzleType } from '../src/engine/core/types';
 import { getModule } from '../src/engine/puzzles/registry';
-import { encodePair } from '../src/engine/puzzles/grecolatin/rules';
+import { grecoStep, type GrecoAction } from '../src/lib/play/greco-game';
 import type { GrecoLatinInstance } from '../src/engine/puzzles/grecolatin/types';
 import { dailySeed, dailySlot } from '../src/lib/daily';
 import { encodeShare } from '../src/lib/share';
@@ -33,11 +33,31 @@ function play(game: PlayableGame, actions: string[]) {
   };
 }
 
-function cluePairs({ digitClues, letterClues, n }: GrecoLatinInstance) {
-  return digitClues.map((a, i) => {
-    const b = letterClues[i];
-    return a === null || b === null ? 0 : encodePair(a, b, n);
-  });
+function symbolAction(text: string, n: number): GrecoAction {
+  if (text === 'undo' || text === 'hint') return { kind: text };
+  const m = /^(?:digit:(\d+):([1-9])|letter:(\d+):([A-I])|clear:(\d+))$/.exec(text);
+  if (!m) throw new Error('Invalid action ' + text);
+  const index = Number(m[1] ?? m[3] ?? m[5]);
+  if (index >= n * n) throw new Error('Index outside board ' + text);
+  if (m[5]) return { kind: 'clear', index };
+  const value = m[2] ? Number(m[2]) - 1 : m[4].charCodeAt(0) - 65;
+  if (value >= n) throw new Error('Invalid action ' + text);
+  return { kind: m[2] ? 'digit' : 'letter', index, value };
+}
+
+function playSymbols(instance: GrecoLatinInstance, actions: string[]) {
+  let view = grecoStep(instance, null, { kind: 'start' });
+  for (const action of actions) {
+    view = grecoStep(instance, view, symbolAction(action, instance.n));
+  }
+  const digitClues = view.history.cells.map(([a]) => a);
+  const letterClues = view.history.cells.map(([, b]) => b);
+  const placed = { n: instance.n, digitClues, letterClues };
+  const { cells, result: validation } = view;
+  return {
+    cells, validation, digits: digitClues.map(d => d ?? -1), letters: letterClues.map(l => l ?? -1),
+    hint: getModule('grecolatin').getHint?.(placed, { cells }) ?? null
+  };
 }
 
 /** Run the live engine. A generation failure must reach the caller. */
@@ -55,12 +75,7 @@ export async function replay(type: PuzzleType, band: string, key: string, action
     ...(date === undefined ? {} : { date, hash: encodeShare({ type, date }), slot: dailySlot(type, date) })
   };
   if (mod.kind === 'construction') {
-    if (actions.length) throw new Error('Numeric edits require a deduction puzzle');
-    const cells = cluePairs(instance);
-    return {
-      ...board, solution: '', validation: mod.validate(instance, { cells }),
-      hint: mod.getHint?.(instance, { cells }) ?? null, cells
-    };
+    return { ...board, solution: '', ...playSymbols(instance, actions) };
   }
   const solved = mod.solveComplete(instance, 2);
   const text = mod.serializeSolution(solution);
