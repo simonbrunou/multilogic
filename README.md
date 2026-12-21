@@ -14,7 +14,7 @@ bun run wasm
 bun run dev
 ```
 
-Rebuild with `bun run wasm` after editing Rust. The dev server, JS tests and bundle builder read `target/game.wasm`.
+The dev server, JS tests and bundle builder read `target/game.wasm`. Rebuild after each Rust edit. Use `bun run wasm:edit` for repeated local changes and `bun run wasm` for a release build. Both write the same file.
 
 1. Reproduce a [player report](docs/agents/domain.md) with `bun run replay sudoku daily 2026-12-20`. Inspect the seed, board, solution, rating and next hint.
 2. Run `bun run check:rust` for the native tests, formatter and Clippy. For a smaller check see the [task table](AGENTS.md#start-with-the-player-report).
@@ -24,6 +24,6 @@ For a repair exercise use a [public case](docs/agents/evaluation.md). For a comp
 
 ## Deploy
 
-Run `bun run pregen && bun run build && bun run serve` after the install and Wasm steps. The bundle goes to `static/puzzles.bundle.json` and the static site to `build/`. The server reads `PORT` and defaults to 3000.
+After installing dependencies, run `bun run wasm && bun run pregen && bun run build && bun run serve`. The bundle goes to `static/puzzles.bundle.json` and the static site to `build/`. The server reads `PORT` and defaults to 3000.
 
 Coolify selects [Dockerfile](Dockerfile) or [Railpack](railpack.json) through `build_pack`. Both build the Wasm module in a separate Rust image, generate the fallback bundle and serve the site with `bun serve.js`. Keep the two recipes in sync. [AGENTS.md](AGENTS.md#production-build) describes the version pins and merge checks.

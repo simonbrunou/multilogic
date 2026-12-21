@@ -23,6 +23,7 @@
 		"lint": "eslint .",
 		"pregen": "bun run scripts/pregen.ts",
 		"wasm": "sh scripts/wasm.sh",
+		"wasm:edit": "sh scripts/wasm.sh edit",
 		"replay": "bun run scripts/replay.ts",
 		"bench:workers": "node tests/release/measure-workers.ts",
 		"test:release": "playwright test --config tests/release/playwright.config.ts",

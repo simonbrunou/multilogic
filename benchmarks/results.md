@@ -56,6 +56,12 @@ The control stayed in TypeScript, though its dependencies changed. Its mean comm
 
 All B and C command records mention the player contract. None explicitly invoked the replay or packaged test commands. These problems often admitted the same small edit. Stage order, model caching, concurrent compilation and the small sample limit any conclusion about development speed.
 
+### Development builds after the trials
+
+The command logs prompted a separate local experiment with incremental Wasm compilation. We applied and reversed the [public exercises](../docs/agents/evaluation.md) in the order time, best, time. We alternated which profile built first. Across six source changes per profile, median Cargo build time was 16.05 seconds for release and 0.66 seconds for the incremental profile. Each focused check failed with the patch and passed after reversal.
+
+The first build took 25.59 seconds for release and 28.34 seconds for the incremental profile. The uncompressed modules were 720,342 and 1,021,359 bytes. Use `bun run wasm:edit` for repeated local edits. Both profiles passed the 290-board comparison. No scored participant had this option.
+
 ## Generation
 
 We compared the serialized instance, solution and achieved band on 290 inputs. Each type had ten UTC dates and twelve seeds in each of four bands. The original bundle of 60 boards also matched. Forcing worker failure selected a different instance from live generation on all 290 inputs. Fallback checks need their own expected boards.

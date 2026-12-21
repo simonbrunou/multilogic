@@ -4,6 +4,8 @@
 
 In a fresh checkout enter `nix develop`, run `bun install --frozen-lockfile` and `bun run wasm`. Rebuild Wasm after Rust edits or Vitest, replay and the browser will read an older `target/game.wasm`. Install Chromium with `bunx playwright install chromium` for browser work.
 
+For repeated Rust edits, `bun run wasm:edit` uses incremental compilation. Both commands replace the same file. Run `bun run wasm` before a benchmark or release build.
+
 Read the relevant [player contract](docs/agents/domain.md). Reproduce the failure before editing. Add a nearby case that should keep working. Keep the original assertions. Require the named test to fail for the reported reason and pass after the change. A filter that collects no tests can exit successfully.
 
 | Change | Start here | Focused check |

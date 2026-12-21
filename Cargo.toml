@@ -7,3 +7,10 @@ lto = "thin"
 codegen-units = 1
 strip = "symbols"
 panic = "abort"
+
+[profile.edit]
+inherits = "dev"
+opt-level = 1
+debug = false
+strip = "symbols"
+panic = "abort"
