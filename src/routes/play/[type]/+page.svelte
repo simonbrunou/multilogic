@@ -125,7 +125,14 @@
           onnewgame={() => newGame(difficulty)}
         />
       {/if}
-      <entry.Grid game={store.game} selected={store.selected} tick={store.tick} {conflicts} onselect={(i: number) => (store.selected = i)} />
+      <entry.Grid
+        game={store.game}
+        selected={store.selected}
+        tick={store.tick}
+        {conflicts}
+        highlightErrors={session.highlightErrors}
+        onselect={(i: number) => (store.selected = i)}
+      />
       <NumberPad onenter={(n) => store.enter(n)} noteMode={store.noteMode} {maxDigit} {allowZero} />
       <Toolbar
         noteMode={store.noteMode}

@@ -61,6 +61,7 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
   let loading = $state(true);
   let error = $state(false);
   let solved = $state(false);
+  let highlightErrors = $state(true);
   let difficulty = $state<Difficulty>('easy');
   let date = $state(todayISO(new SvelteDate()));
   let active: { type: PuzzleType; slot?: Slot; link?: ReturnType<typeof daily> } | undefined;
@@ -133,6 +134,7 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
 
   function open({ type, hash }: Route) {
     const storage = browserStorage();
+    highlightErrors = storage?.getSettings().highlightErrors ?? true;
     const today = todayISO(new SvelteDate());
     const shared = hash ? decodeShare(hash) : null;
     date = shared?.type === type ? shared.date : today;
@@ -170,6 +172,7 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     get date() { return date; },
     get difficulty() { return difficulty; },
     get loading() { return loading; },
+    get highlightErrors() { return highlightErrors; },
     get solved() { return solved; },
     get error() { return error; },
     newGame, share

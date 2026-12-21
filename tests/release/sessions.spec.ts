@@ -30,6 +30,32 @@ for (const [slot, url, difficulty] of [
   ['daily:sudoku:' + date, '/daily/sudoku#sudoku:' + date, 'daily'],
   ['play:sudoku', '/play/sudoku', 'hard']
 ]) {
+  test('the highlight errors setting controls conflict colors in ' + slot, async ({ page }) => {
+    await nearlyFinished(page, slot, difficulty);
+    await page.goto('/settings');
+    const highlight = page.getByRole('checkbox', { name: 'Highlight errors' });
+    await highlight.uncheck();
+    await page.goto(url);
+    const cell = page.locator('[data-cell="0"]');
+    await cell.click();
+    await page.keyboard.press('5');
+    await expect(cell).toContainText('5');
+    await expect.poll(async () => (await board(page, slot)).cells[0]).toBe(5);
+    expect(await page.locator('.cell.conflict').count()).toBe(0);
+    await expect(page.locator('.solved')).toHaveCount(0);
+
+    await page.goto('/settings');
+    await expect(highlight).not.toBeChecked();
+    await highlight.check();
+    await page.goto(url);
+    await expect(cell).toContainText('5');
+    await expect(cell).toHaveClass(/conflict/);
+    await cell.click();
+    await page.keyboard.press(original.solution[0]);
+    await expect(page.locator('.solved')).toBeVisible();
+    await expect(page.locator('.cell.conflict')).toHaveCount(0);
+  });
+
   test('a second tab cannot overwrite or count the same win in ' + slot, async ({ page, context }) => {
     await nearlyFinished(page, slot, difficulty);
     const other = await context.newPage();

@@ -71,6 +71,7 @@
         selected={store.selected}
         tick={store.tick}
         {conflicts}
+        highlightErrors={session.highlightErrors}
         onselect={(i: number) => (store.selected = i)}
       />
       <NumberPad onenter={(n) => store.enter(n)} noteMode={store.noteMode} {maxDigit} {allowZero} />
