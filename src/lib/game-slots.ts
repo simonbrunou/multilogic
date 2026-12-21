@@ -18,10 +18,21 @@ export function readJson<T>(backend: StorageLike, key: string, missing?: () => v
   try { return JSON.parse(raw); } catch { return null; }
 }
 
-export function loadSlot<T>(backend: StorageLike, slot: string, missing?: () => void): T | null | undefined {
-  const env = readJson<{ version: number; data: T }>(backend, 'ml:game:' + slot, missing);
+interface Envelope<T> {
+  version: number;
+  data: T;
+  session?: string;
+}
+
+export function readEnvelope<T>(backend: StorageLike, slot: string, missing?: () => void) {
+  const env = readJson<Envelope<T>>(backend, 'ml:game:' + slot, missing);
   if (env === undefined) return undefined;
-  return env?.version === SCHEMA_VERSION ? env.data ?? null : null;
+  return env?.version === SCHEMA_VERSION && env.data != null ? env : null;
+}
+
+export function loadSlot<T>(backend: StorageLike, slot: string, missing?: () => void): T | null | undefined {
+  const env = readEnvelope<T>(backend, slot, missing);
+  return env === undefined ? undefined : env?.data ?? null;
 }
 
 export function todayISO(date: Date): string {

@@ -16,7 +16,7 @@ For the full comparison run `bun run bench:workers --matrix` after building the 
 
 - Check free play and a dated link for each type. Compare the same seed with [replay](domain.md#replay). Test a hint, a move, undo and reload. Check notes and redo on numeric grids and independent half-cells on Greco-Latin.
 - Compare a narrow and a wide viewport in both languages and themes. Tab into a grid, navigate by arrow and check focus and accessible names. Report the browsers used under [conventions](conventions.md).
-- Start with unfinished and solved saves on the previous build. Keep two tabs open on one origin. Install the candidate, defer the update and keep playing. Accept in the other tab. Check both versions after reload, the stored moves, stats, hints and preferences. Repeat with the old package as the next update. Try a deep link while offline after each install.
+- Start with unfinished and solved saves on the previous build. Keep two tabs open on one origin. Install the candidate, defer the update and keep playing. Accept in the other tab. Check both versions after reload, the stored moves, stats, hints and preferences. Repeat with the old package as the next update. Try a deep link while offline after each install. Start a daily on the candidate as well. Make a move before rollback, another on the older version and one after upgrading again. Verify that all three moves survive an offline reload.
 
 ## Upgrading a first-install tab
 

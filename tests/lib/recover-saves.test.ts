@@ -210,6 +210,127 @@ for (const insertion of ['same position', 'later clock', 'denied read']) {
   });
 }
 
+it.each(['pruned', 'denied', 'denied after a move', 'later Undo'])(
+  'uses the competing position after a rejected pagehide retry, %s', async action => {
+    const page = new EventTarget();
+    vi.stubGlobal('window', page);
+    const { session, storage, full, unreadable } = setup();
+    full.add(key);
+    await session.persist(win, 'edit');
+    full.clear();
+    const peer = storage.open(slot, 'sudoku', true);
+    const finished = action !== 'denied after a move';
+    const saved = { ...(finished ? win : move), elapsedMs: 20000, hintsUsed: 3 };
+    await peer.persist(saved, 'edit');
+    const before = storage.loadGame(slot);
+    expect(before).toEqual({ ...saved, recorded: finished });
+
+    page.dispatchEvent(new Event('pagehide'));
+    expect(storage.loadGame(slot)).toEqual(before);
+    if (action === 'later Undo') await peer.persist(start, 'edit');
+    if (action === 'pruned') storage.clearGame(slot);
+    if (action.startsWith('denied')) unreadable.add(key);
+    page.dispatchEvent(new Event('pageshow'));
+
+    const restore = vi.fn();
+    const displayed = session.follow(restore);
+    if (action === 'later Undo' || !finished) {
+      expect(displayed).toBeUndefined();
+      const undone = { ...start, elapsedMs: 20000, recorded: true };
+      expect(restore).toHaveBeenCalledExactlyOnceWith(finished ? undone : saved);
+    } else {
+      expect(displayed).toEqual(before);
+      expect(restore).not.toHaveBeenCalled();
+    }
+    unreadable.clear();
+    const current = storage.loadGame(slot);
+    await session.persist(win, 'leave');
+    expect(storage.loadGame(slot)).toEqual(current);
+    if (action === 'pruned') expect(current).toBeNull();
+    expect(storage.getStats('sudoku', 'daily').solved).toBe(Number(finished));
+  }
+);
+
+it.each(['unchanged', 'another move', 'reopened'])(
+  'checks a prior daily before a delayed departure when the new position is %s', async action => {
+    const { storage } = setup();
+    const prior = storage.open(slot, 'sudoku', true);
+    const peer = storage.open(slot, 'sudoku', true);
+    if (action === 'another move') await peer.persist(move, 'edit');
+    if (action === 'reopened') {
+      await peer.persist(win, 'edit');
+      expect(storage.loadGame(slot)).toMatchObject({ solved: true, recorded: true });
+      storage.clearGame(slot);
+      expect(storage.loadGame(slot)).toBeNull();
+      await storage.open(slot, 'sudoku', true).persist(start, 'new');
+    }
+    // A window can still see the previous position while its storage events wait.
+    await prior.persist({ ...start, elapsedMs: 90000 }, 'leave');
+    const latest = action === 'another move' ? move : start;
+    const expected = action === 'reopened' ? start : { ...latest, elapsedMs: 90000 };
+    expect(storage.loadGame(slot)).toEqual(expected);
+  }
+);
+
+it('keeps the identity of a new daily across moves and accepts an older client rewrite', async () => {
+  const { storage, backend } = setup();
+  storage.clearGame(slot);
+  const local = storage.open(slot, 'sudoku', true);
+  await local.persist(start, 'new');
+  const envelope = () => JSON.parse(backend.getItem(key)!);
+  const first = envelope();
+  expect(first).toEqual({ version: 3, data: start, session: expect.any(String) });
+  expect(first.session).not.toBe('');
+  await local.persist(move, 'edit');
+  expect(envelope()).toEqual({ ...first, data: move });
+
+  // An older client can read data and rewrite the envelope without the optional field.
+  storage.saveGame(slot, start);
+  const restored = vi.fn();
+  local.follow(restored);
+  expect(restored).toHaveBeenCalledExactlyOnceWith(start);
+  await local.persist(move, 'edit');
+  expect(envelope()).toEqual({ version: 3, data: move });
+  expect(local.pruned).toBe(false);
+
+  const free = { ...start, difficulty: 'easy' };
+  await storage.open('play:sudoku', 'sudoku', false).persist(free, 'new');
+  expect(JSON.parse(backend.getItem('ml:game:play:sudoku')!)).toEqual({ version: 3, data: free });
+});
+
+it.each(['edit', 'clock', 'follow', 'failed edit'])(
+  'separates identical daily positions on a delayed %s even if the date and instance match', async action => {
+    const { storage, full, backend } = setup();
+    storage.clearGame(slot);
+    const old = storage.open(slot, 'sudoku', true);
+    await old.persist(start, 'new');
+    const before = backend.getItem(key);
+    if (action === 'failed edit') {
+      full.add(key);
+      await old.persist(move, 'edit');
+      full.clear();
+    }
+    await storage.open(slot, 'sudoku', true).persist(win, 'edit');
+    storage.clearGame(slot);
+    const reopened = storage.open(slot, 'sudoku', true);
+    await reopened.persist(start, 'new');
+    const current = backend.getItem(key);
+    expect(storage.loadGame(slot)).toEqual(start);
+    if (action === 'edit') await old.persist(win, 'edit');
+    if (action === 'clock') old.correctClock(90000);
+    if (action === 'follow') {
+      const restore = vi.fn();
+      old.follow(restore);
+      expect(restore).not.toHaveBeenCalled();
+    }
+    if (action === 'failed edit') await old.persist(move, 'leave');
+    expect(backend.getItem(key)).toBe(current);
+    expect(old.pruned).toBe(true);
+    expect(current).not.toBe(before);
+    expect(storage.getStats('sudoku', 'daily').solved).toBe(1);
+  }
+);
+
 it('checks for a peer note again after returning to a matching initial save', async () => {
   const page = new EventTarget();
   vi.stubGlobal('window', page);

@@ -37,10 +37,8 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
   function startClock(slot: Slot, current: Board, resumed: boolean) {
     const saved = slot.saved;
     const link = active?.link;
-    // A freshly saved daily can already be in play in a tab whose first
-    // write failed. A new free game starts its own clock.
     const position = resumed && saved ? saved : store.snapshot(current, link ? 'daily' : difficulty);
-    return liveClock(slot.key, position, store.startedAt, resumed || !!(link && saved));
+    return liveClock(slot, position, store.startedAt, resumed);
   }
 
   async function showBoard(slot: Slot | undefined, resumed: boolean) {

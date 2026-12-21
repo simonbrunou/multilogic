@@ -591,6 +591,194 @@ for (const outcome of ['win', 'Undo', 'peer win', 'peer move']) {
   });
 }
 
+for (const outcome of ['pruned win', 'denied win', 'denied move', 'later Undo']) {
+  test('a rejected pagehide retry uses the last available result for ' + outcome, async ({ context, page }) => {
+    const peer = await context.newPage();
+    await open(page, peer);
+    const key = 'ml:game:' + slot;
+    const blocked = await blockReads(page, key);
+    await page.keyboard.press(original.solution[0]);
+    await drain(page);
+    await expect(page.locator('.solved .time')).toContainText('0:10');
+    await page.evaluate(() => { delete document.body.dataset.readDenied; });
+    await peer.clock.setFixedTime(at(20));
+    const move = outcome === 'denied move';
+    await peer.keyboard.press(move ? '1' : original.solution[0]);
+    await drain(peer);
+    await expect(page.locator('body')).toHaveAttribute('data-read-denied', 'yes');
+    await peer.clock.setFixedTime(at(30));
+    await blocked.evaluate(restore => restore());
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+    expect(await board(peer, slot)).toMatchObject({ elapsedMs: 20000, recorded: !move });
+
+    const denied = outcome.startsWith('denied') && await blockReads(page, key);
+    if (outcome === 'pruned win') {
+      await peer.clock.setFixedTime(at(86400));
+      await peer.goto('/daily/sudoku');
+      await expect(peer.getByRole('grid')).toBeVisible();
+      await page.waitForFunction(k => !localStorage.getItem(k), key);
+    } else if (outcome === 'later Undo') {
+      await peer.getByRole('button', { name: 'Undo' }).click();
+      await drain(peer);
+    }
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    await drain(page);
+    if (denied) await denied.evaluate(restore => restore());
+    if (move || outcome === 'later Undo') {
+      await expect(page.locator('.solved')).toHaveCount(0);
+      await expect(first(page)).toHaveText(move ? '1' : '');
+      await expect(page.getByRole('timer')).toContainText(move ? '0:30' : '0:20');
+    } else {
+      await expect(page.locator('.solved .time')).toContainText('0:20');
+      expect(await shareWinningTime(page)).toContain(' · 0:20 · ');
+    }
+    expect(await wins(peer, 'daily')).toBe(move ? 0 : 1);
+    if (outcome === 'pruned win') expect(await peer.evaluate(k => localStorage.getItem(k), key)).toBeNull();
+  });
+}
+
+for (const active of [true, false]) {
+  const presence = active ? 'stays' : 'leaves';
+  test('two unsaved daily games use the active start when the first player ' + presence, async ({ context, page }) => {
+    await page.clock.setFixedTime(at(0));
+    await page.goto('/daily');
+    const link = page.locator('a[href="/daily/sudoku"]');
+    await expect(link).toBeVisible();
+    const key = 'ml:game:' + slot;
+    await failNextWrite(page, key);
+    await link.click();
+    await expect(first(page)).toBeVisible();
+    await expect(page.locator('body')).toHaveAttribute('data-failed', key);
+    await page.clock.setFixedTime(at(30));
+    await expect(page.getByRole('timer')).toContainText('0:30');
+    if (!active) {
+      await failNextWrite(page, key);
+      await page.goto('/robots.txt');
+    }
+    const peer = await context.newPage();
+    await prepareUnsavedDaily(peer);
+    expect(await peer.evaluate(k => localStorage.getItem(k), key)).toBeNull();
+    await peer.evaluate(() => { document.body.dataset.allowSave = 'yes'; });
+    await peer.clock.setFixedTime(at(35));
+    await peer.keyboard.press(original.solution[0]);
+    const time = active ? '0:35' : '0:05';
+    await expect(peer.locator('.solved .time')).toContainText(time);
+    expect(await shareWinningTime(peer)).toContain(' · ' + time + ' · ');
+    expect(await wins(peer, 'daily')).toBe(1);
+    await peer.reload();
+    await expect(peer.locator('.solved .time')).toContainText(time);
+  });
+}
+
+for (const action of ['first edit', 'reload', 'delayed departure']) {
+  test('a fresh daily ignores an old clock before deletion reaches another tab, ' + action, async ({ context, page }) => {
+    const winner = await context.newPage();
+    const key = 'ml:game:' + slot;
+    await page.addInitScript(k => {
+      window.addEventListener('storage', event => {
+        if (event.key === k && document.body.dataset.delay) {
+          event.stopImmediatePropagation();
+          document.body.dataset.delayed = event.newValue ? 'reopened' : 'removed';
+        }
+      }, { capture: true });
+    }, key);
+    await open(page, winner);
+    await winner.clock.setFixedTime(at(30));
+    await winner.keyboard.press(original.solution[0]);
+    await expect(winner.locator('.solved .time')).toHaveText('Time 0:30');
+    await drain(winner);
+    await page.evaluate(() => { document.body.dataset.delay = 'yes'; });
+    await winner.clock.setFixedTime(at(86400));
+    await winner.goto('/daily/sudoku');
+    await expect(winner.getByRole('grid')).toBeVisible();
+    await expect(page.locator('body')).toHaveAttribute('data-delayed', 'removed');
+    const playing = () => winner.evaluate(async k =>
+      (await navigator.locks.query()).held?.filter(lock => lock.name?.startsWith('ml:playing:') && lock.name.includes(k)).length, key);
+    expect(await playing()).toBe(1);
+    const fresh = await context.newPage();
+    await fresh.goto(url);
+    await first(fresh).click();
+    await expect(page.locator('body')).toHaveAttribute('data-delayed', 'reopened');
+    expect(await board(fresh, slot)).toMatchObject({ elapsedMs: 0, solved: false, recorded: false });
+    if (action === 'reload') {
+      await fresh.reload();
+      await first(fresh).click();
+    }
+    expect(await playing()).toBe(2);
+    if (action === 'delayed departure') {
+      await page.locator('header a[href="/daily"]').click();
+      await expect(page.locator('a[href="/daily/sudoku"]')).toBeVisible();
+      await drain(page);
+      expect((await board(fresh, slot)).elapsedMs).toBe(0);
+    }
+    await fresh.clock.setFixedTime(at(86405));
+    await fillSudoku(fresh, 0);
+    await expect(fresh.locator('.solved .time')).toHaveText('Time 0:05');
+    expect(await shareWinningTime(fresh)).toContain(' · 0:05 · ');
+    const stats = await fresh.evaluate(() => JSON.parse(localStorage.getItem('ml:stats')!)['sudoku:daily']);
+    expect(stats).toEqual({ solved: 2, totalMs: 35000, bestMs: 5000 });
+    await fresh.reload();
+    await expect(fresh.locator('.solved .time')).toHaveText('Time 0:05');
+  });
+}
+
+test('pruning retires an unsaved daily even when that tab missed every storage event', async ({ context, page }) => {
+  const key = 'ml:game:' + slot;
+  await page.clock.setFixedTime(at(0));
+  await page.addInitScript(k => {
+    window.addEventListener('storage', event => {
+      if (event.key === k) {
+        event.stopImmediatePropagation();
+        if (event.newValue === null) document.body.dataset.removed = 'yes';
+      }
+    }, { capture: true });
+  }, key);
+  await page.goto('/daily');
+  const link = page.locator('a[href="/daily/sudoku"]');
+  await expect(link).toBeVisible();
+  await failNextWrite(page, key);
+  await link.click();
+  await expect(first(page)).toBeVisible();
+  await expect(page.locator('body')).toHaveAttribute('data-failed', key);
+
+  const winner = await context.newPage();
+  await winner.clock.setFixedTime(at(30));
+  await winner.goto(url);
+  await first(winner).click();
+  await fillSudoku(winner, 0);
+  await expect(winner.locator('.solved .time')).toHaveText('Time 0:30');
+  await winner.clock.setFixedTime(at(86400));
+  await winner.goto('/daily/sudoku');
+  await expect(winner.getByRole('grid')).toBeVisible();
+  await expect(page.locator('body')).toHaveAttribute('data-removed', 'yes');
+
+  const fresh = await context.newPage();
+  await fresh.goto(url);
+  await first(fresh).click();
+  await fresh.clock.setFixedTime(at(86405));
+  await fresh.keyboard.press(original.solution[0]);
+  await drain(fresh);
+  expect((await board(fresh, slot)).elapsedMs).toBe(5000);
+  await page.locator('header a[href="/daily"]').click();
+  await expect(link).toBeVisible();
+  await drain(page);
+  expect((await board(fresh, slot)).elapsedMs).toBe(5000);
+  expect(await wins(fresh, 'daily')).toBe(1);
+});
+
+test('a reload sees the active unsaved clock after a denied insertion read', async ({ context, page }) => {
+  const peer = await context.newPage();
+  await shareAnUntouchedDaily(page, peer, true);
+  await peer.reload();
+  await first(peer).click();
+  await peer.clock.setFixedTime(at(35));
+  await fillSudoku(peer, 0);
+  await expect(peer.locator('.solved .time')).toHaveText('Time 0:35');
+  expect(await shareWinningTime(peer)).toContain(' · 0:35 · ');
+  expect(await board(peer, slot)).toMatchObject({ elapsedMs: 35000, recorded: true });
+  expect(await wins(peer, 'daily')).toBe(1);
+});
+
 async function shareAnUntouchedDaily(page: Page, peer: Page, denyRead: boolean) {
   const key = 'ml:game:' + slot;
   await page.clock.setFixedTime(at(0));

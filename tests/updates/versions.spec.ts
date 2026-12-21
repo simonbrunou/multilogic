@@ -342,6 +342,42 @@ test('two tabs defer an upgrade, accept it and roll back with v3 saves', async (
   }
 });
 
+test('a new daily stays editable through rollback and a second upgrade', async ({ page, site }) => {
+  const key = 'ml:game:' + sudoku;
+  await page.clock.setFixedTime(new Date('2026-12-20T14:00:00Z'));
+  await site.publish(candidate);
+  await page.goto(origin);
+  await activated(page, candidate);
+  await open(page, 'sudoku');
+  const first = (await saved(page))[key];
+  expect(first).toMatchObject({ version: 3, session: expect.any(String) });
+  expect(first.data.instance).toBe(data[sudoku].data.instance);
+
+  for (const [dir, i] of [[candidate, 0], [old, 4], [candidate, 5]] as const) {
+    if (i !== 0) {
+      const before = (await saved(page))[key];
+      await site.publish(dir);
+      await update(page);
+      await Promise.all([page.waitForEvent('load'), page.locator('.update button').click()]);
+      await activated(page, dir);
+      await expect(page.getByRole('grid')).toBeVisible();
+      expect((await saved(page))[key].data).toEqual(before.data);
+    }
+    const digit = first.data.solution[i];
+    const cell = page.locator('[data-cell="' + i + '"]');
+    await cell.click();
+    await page.keyboard.press(digit);
+    await expect(cell).toHaveText(digit);
+    await expect.poll(async () => (await saved(page))[key].data.cells[i]).toBe(Number(digit));
+  }
+  await site.offline();
+  await page.reload();
+  for (const i of [0, 4, 5]) {
+    await expect(page.locator('[data-cell="' + i + '"]')).toHaveText(first.data.solution[i]);
+  }
+  expect((await saved(page))['ml:stats']).toBeUndefined();
+});
+
 test('a new deep link stays on the active release while an update waits', async ({ context, page, site }) => {
   await site.publish(candidate);
   await page.goto(origin);
