@@ -20,7 +20,7 @@ Rebuild with `bun run wasm` after editing Rust. The dev server, JS tests and bun
 2. Run `bun run check:rust` for the native tests, formatter and Clippy. For a smaller check see the [task table](AGENTS.md#start-with-the-player-report).
 3. Install Chromium with `bunx playwright install chromium`. Run `bun run check:all` to rebuild and test the app. Follow [release verification](docs/agents/release.md) for upgrades and rollback.
 
-For a repair exercise use a [public case](docs/agents/evaluation.md). For a comparison follow the [private trial protocol](benchmarks/README.md).
+For a repair exercise use a [public case](docs/agents/evaluation.md). For a comparison follow the [private trial protocol](benchmarks/README.md). The [trial results](benchmarks/results.md) separate changes to development practices from changes to the game.
 
 ## Deploy
 

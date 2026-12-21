@@ -10,6 +10,8 @@ Run these checks at the commit you intend to ship, inside the [project shell](..
 4. Set `ML_PREVIOUS_BUILD` to an absolute path to the previous `build/` directory and run `bun run test:upgrade`. The two packages need distinct versions. The tests switch the files served on port 4197 with the candidate's server. They cover a deferred update, two tabs, missing and corrupt Wasm, offline links and rollback.
 5. To measure worker startup and generation together run `bun run bench:workers` with port 4195 free. Each row uses a new worker after one initial game on the same origin. The command checks the 25 [replay inputs](domain.md#replay) and reports durations in milliseconds. It accepts package roots containing `serve.js` and `build/` as arguments. A timeout has no result. Report it separately.
 
+For the full comparison run `bun run bench:workers --matrix` after building the app. It runs the native replay binary on 290 [inputs](../../tests/release/seed-matrix.ts). It checks their combined digest against TypeScript revision `93ba9d0` before comparing each Chromium worker reply with the native result. Pass package roots after `--matrix` to check several builds in order. The [experiment report](../../benchmarks/results.md) gives the measurement method.
+
 ## Player checks
 
 - Check free play and a dated link for each type. Compare the same seed with [replay](domain.md#replay). Test a hint, a move, undo and reload. Check notes and redo on numeric grids and independent half-cells on Greco-Latin.

@@ -2,6 +2,8 @@
 
 Use the [public exercises](../docs/agents/evaluation.md) to check setup. Keep scored reports, patches, checks, solutions and run records outside this repository.
 
+See the [three-stage results](results.md) for the frozen revisions, aggregate outcomes and limits of the comparison.
+
 ## Freeze the comparison
 
 1. Record the question, primary outcome, revision and tree, lock and export digests, runtime and browser versions, participant model, tools, budget, retry policy and randomized allocation before dispatch. Match tasks across versions. Record any unavoidable order effects.

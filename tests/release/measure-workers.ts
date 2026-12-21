@@ -6,18 +6,12 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium, type Browser } from '@playwright/test';
 import type { GenerateRequest, WorkerResponse } from '../../src/worker/protocol';
+import { seedMatrix, type Row } from './seed-matrix.ts';
 
-interface Row {
-  type: GenerateRequest['puzzle'];
-  difficulty: GenerateRequest['difficulty'];
-  date?: string;
-  seed: string;
-  instance: string;
-  solution: string;
-  achieved: GenerateRequest['difficulty'];
-}
-
-const examples: Row[] = JSON.parse(readFileSync('tests/compat/replays.json', 'utf8'));
+const roots = process.argv.slice(2);
+const matrix = roots[0] === '--matrix';
+if (matrix) roots.shift();
+const examples: Row[] = matrix ? seedMatrix() : JSON.parse(readFileSync('tests/compat/replays.json', 'utf8'));
 const origin = 'http://127.0.0.1:4195';
 
 async function measure(browser: Browser, cwd: string) {
@@ -96,7 +90,6 @@ async function measure(browser: Browser, cwd: string) {
 
 const browser = await chromium.launch();
 try {
-  const roots = process.argv.slice(2);
   for (const root of roots.length ? roots : ['.']) {
     const run = await measure(browser, root);
     console.log(JSON.stringify({ chromium: browser.version(), ...run }));
