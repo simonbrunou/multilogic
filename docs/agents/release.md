@@ -20,6 +20,8 @@ For the full comparison run `bun run bench:workers --matrix` after building the 
 
 ## Upgrading a first-install tab
 
-The pre-Wasm app could miss the reload when the tab that installed it accepted its first update. If the update button stays disabled after acceptance, reload the tab once. Keep the URL and the site's data. The forward test checks that a saved Sudoku move survives this recovery offline, both on a dated link and after entering through the daily list. With a Wasm build as the previous package, the test requires automatic reload.
+The pre-Wasm app could miss the reload when the tab that installed it accepted its first update. If the update button stays disabled after acceptance, reload the tab once. Keep the site's data. With a Wasm build as the previous package, the test requires automatic reload.
+
+The forward tests check a saved Sudoku move offline. On the same UTC day, reloading the daily opened through the list restores that move. After midnight UTC that URL opens the new puzzle. Use a dated link such as `/daily/sudoku#sudoku:2026-12-20` to return to the unfinished puzzle.
 
 Follow [merge authority](../../AGENTS.md#merge-authority) for review, CI, conflict and deployment checks. Relate the served assets to the deployed commit before reporting success.

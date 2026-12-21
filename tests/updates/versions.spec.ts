@@ -143,12 +143,17 @@ test('first install stays on the page and the next controller reloads it', async
 // installed the site itself, accepting an update can leave the button disabled.
 const legacy = !readdirSync(old, { recursive: true, encoding: 'utf8' }).some(path => path.endsWith('.wasm'));
 
-for (const entry of ['shared link', 'daily list']) {
-  test('a first-install tab keeps its daily offline after updating via the ' + entry, async ({ page, site }) => {
+for (const [entry, rollover] of [
+  ['shared link', false], ['daily list', false], ['shared link', true], ['daily list', true]
+] as const) {
+  const title = rollover
+    ? 'a first-install tab recovers the saved move offline across UTC midnight via the ' + entry
+    : 'a first-install tab keeps its daily offline after updating via the ' + entry;
+  test(title, async ({ page, site }) => {
     await site.publish(old);
     let loads = 0;
     page.on('load', () => { loads++; });
-    await page.clock.setFixedTime(new Date('2026-12-20T14:00:00Z'));
+    await page.clock.setFixedTime(new Date(rollover ? '2026-12-20T23:59:50Z' : '2026-12-20T14:00:00Z'));
     if (entry === 'shared link') {
       await open(page, 'sudoku');
     } else {
@@ -168,6 +173,7 @@ for (const entry of ['shared link', 'daily list']) {
     await update(page);
     expect(loads).toBe(1);
     await site.offline();
+    if (rollover) await page.clock.setFixedTime(new Date('2026-12-21T00:00:10Z'));
     const button = page.locator('.update button');
     if (legacy) {
       await button.click();
@@ -181,9 +187,22 @@ for (const entry of ['shared link', 'daily list']) {
     }
     await activated(page, candidate);
     await expect(page).toHaveURL(link);
-    await expect(cell).toHaveText('8');
-    expect(await saved(page)).toEqual(before);
     expect(loads).toBe(2);
+    const heading = page.getByRole('heading', { level: 1 });
+    if (rollover && entry === 'daily list') {
+      await expect(heading).toContainText('2026-12-21');
+      await expect(page.getByRole('grid')).toBeVisible();
+      const after = await saved(page);
+      expect(after['ml:game:daily:sudoku:2026-12-21'].data.instance).not.toBe(data[sudoku].data.instance);
+      expect(after['ml:game:' + sudoku]).toEqual(before['ml:game:' + sudoku]);
+      await open(page, 'sudoku');
+    } else {
+      await expect(page.getByRole('grid')).toBeVisible();
+      expect(await saved(page)).toEqual(before);
+    }
+    await expect(heading).toContainText('2026-12-20');
+    await expect(cell).toHaveText('8');
+    expect((await saved(page))['ml:game:' + sudoku]).toEqual(before['ml:game:' + sudoku]);
   });
 }
 
