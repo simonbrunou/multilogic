@@ -1,6 +1,6 @@
 <script lang="ts">
   import { playSession } from '#lib/play/session.svelte.js';
-  import { page } from '$app/state';
+  import { dailyHash } from '#lib/daily-hash.svelte.js';
   import { GrecoStore } from '#lib/play/greco.svelte.js';
   import GrecoBoard from '#lib/components/GrecoBoard.svelte';
   import TimerView from '#lib/components/TimerView.svelte';
@@ -8,7 +8,8 @@
   import { t, puzzleTypeLabel } from '#lib/i18n/index.js';
 
   const store = new GrecoStore();
-  const session = playSession(store, () => ({ type: 'grecolatin', hash: page.url.hash }));
+  const hash = dailyHash();
+  const session = playSession(store, () => ({ type: 'grecolatin', hash: hash() }));
   const date = $derived(session.date);
   const { share } = session;
 </script>

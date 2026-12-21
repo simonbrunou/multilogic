@@ -1,5 +1,6 @@
 <script lang="ts">
   import { playSession } from '#lib/play/session.svelte.js';
+  import { dailyHash } from '#lib/daily-hash.svelte.js';
   import { page } from '$app/state';
   import { GameStore } from '#lib/game.svelte.js';
   import NumberBoard from '#lib/components/NumberBoard.svelte';
@@ -12,7 +13,8 @@
   const puzzleType = $derived(page.params.type as PuzzleType);
   const entry = $derived(Object.hasOwn(PLAY_UI, puzzleType) ? PLAY_UI[puzzleType] : undefined);
   const store = new GameStore();
-  const session = playSession(store, () => entry ? { type: puzzleType, hash: page.url.hash } : null);
+  const hash = dailyHash();
+  const session = playSession(store, () => entry ? { type: puzzleType, hash: hash() } : null);
   const date = $derived(session.date);
   const { share } = session;
 </script>
