@@ -194,6 +194,8 @@ pub enum Reason {
 pub struct Checkpoint {
     pub seen: Option<Save>,
     pub stored: Option<Save>,
+    #[serde(default, rename = "hadSave")]
+    pub had_save: bool,
     pub next: Save,
     pub reason: Reason,
 }
@@ -203,6 +205,7 @@ impl Checkpoint {
         let Self {
             seen,
             stored,
+            had_save,
             mut next,
             reason,
         } = self;
@@ -237,7 +240,9 @@ impl Checkpoint {
         // Never overwrite progress this tab did not see, or recreate a slot
         // pruned elsewhere. A different elapsed time alone is safe to merge.
         match (&seen, &stored) {
-            (None, None) => {}
+            // Seeing a peer's save ends the first-write window, even
+            // when the player kept working without loading the solution.
+            (None, None) if !had_save => {}
             (Some(prior), Some(latest)) if prior.same_play(latest) => {
                 if reason != Reason::New {
                     if !latest.same_board(&next) {
@@ -304,10 +309,30 @@ mod tests {
         Checkpoint {
             seen: Some(seen.clone()),
             stored: Some(stored.clone()),
+            had_save: true,
             next,
             reason,
         }
         .decide()
+    }
+
+    #[test]
+    fn a_missing_slot_can_be_created_only_until_the_tab_observes_a_save() {
+        let mut daily = game();
+        daily.difficulty = Difficulty::Daily;
+        daily.solved = true;
+        for reason in ["new", "edit", "retrywin"] {
+            let finish = |had_save: bool| {
+                serde_json::from_value::<Checkpoint>(json!({
+                    "seen": null, "stored": null, "next": daily,
+                    "reason": reason, "hadSave": had_save
+                }))
+                .unwrap()
+                .decide()
+            };
+            assert!(finish(false).unwrap().count);
+            assert!(finish(true).is_none());
+        }
     }
 
     #[test]
@@ -509,6 +534,7 @@ mod tests {
             Checkpoint {
                 seen: Some(start),
                 stored: None,
+                had_save: true,
                 next: leaving,
                 reason: Reason::Leave
             }

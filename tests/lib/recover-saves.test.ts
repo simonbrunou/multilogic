@@ -157,6 +157,31 @@ it('keeps the newest local move after the first write of a new board failed', as
   expect(storage.loadGame(slot)).toEqual({ ...played, elapsedMs: 15000 });
 });
 
+it.each(['recovery', 'a peer edit'])('uses the old save only to guard a replacement during %s', async action => {
+  const { storage, full } = setup();
+  const prior = { ...start, elapsedMs: 120000 };
+  storage.saveGame(slot, prior);
+  const observe = vi.fn();
+  const local = storage.open(slot, 'sudoku', true, observe);
+  full.add(key);
+  await local.persist({ ...start, elapsedMs: 0 }, 'new');
+  await local.persist({ ...move, elapsedMs: 5000 }, 'edit');
+  expect(storage.loadGame(slot)).toEqual(prior);
+  const restore = vi.fn();
+  full.clear();
+  const peer = { ...prior, hintsUsed: prior.hintsUsed + 1 };
+  if (action === 'a peer edit') storage.saveGame(slot, peer);
+  local.follow(restore);
+  expect(restore).not.toHaveBeenCalled();
+  expect(local.saved).toBeNull();
+  expect(observe).not.toHaveBeenCalled();
+  await local.persist(win, 'edit');
+  const saved = action === 'a peer edit' ? peer : { ...win, recorded: true };
+  expect(storage.loadGame(slot)).toEqual(saved);
+  expect(storage.getStats('sudoku', 'daily').solved).toBe(Number(action === 'recovery'));
+  if (action === 'recovery') expect(local.saved).toEqual(saved);
+});
+
 it('retries the latest failed move on pagehide only while this slot is open', async () => {
   const page = new EventTarget();
   vi.stubGlobal('window', page);
@@ -381,3 +406,31 @@ it.each(['share', 'peer Undo', 'local Undo', 'unfinished', 'different board'])(
     expect(storage.getStats('sudoku', 'daily')).toEqual({ solved: 1, totalMs: 30000, bestMs: 30000 });
   }
 );
+
+it.each(['unfinished', 'finished', 'queued'])('a pruned peer win stays deleted when the local game is %s', async action => {
+  const { storage, full } = setup();
+  storage.clearGame(slot);
+  const local = storage.open(slot, 'sudoku', true);
+  const other = storage.open(slot, 'sudoku', true);
+  full.add(key);
+  await local.persist(start, 'new');
+  await local.persist(action === 'finished' ? win : move, 'edit');
+  full.clear();
+  await other.persist({ ...win, elapsedMs: 30000 }, 'new');
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  vi.stubGlobal('navigator', { locks: { request: (_key: string, commit: () => void) => gate.then(commit) } });
+  const pending = action === 'queued' && local.persist(win, 'edit');
+  const restore = vi.fn();
+  expect(local.follow(restore)?.elapsedMs).toBe(action === 'finished' ? 30000 : undefined);
+  storage.clearGame(slot);
+  local.follow(restore);
+  release();
+  await pending;
+  await local.persist(move, 'edit');
+  await local.persist(win, 'edit');
+  await local.persist(win, 'leave');
+  expect(restore).not.toHaveBeenCalled();
+  expect(storage.getStats('sudoku', 'daily')).toEqual({ solved: 1, totalMs: 30000, bestMs: 30000 });
+  expect(storage.loadGame(slot)).toBeNull();
+});

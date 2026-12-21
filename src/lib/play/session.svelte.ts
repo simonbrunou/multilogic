@@ -190,13 +190,13 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
       if (active?.slot === slot && clock?.observe(save)) store.advanceClock(save.elapsedMs);
     });
     active = { type, slot, link };
-    const sync = (event: StorageEvent) => { if (event.key === slot?.key) follow(); };
+    const sync = (event: StorageEvent) => { if (slot?.changed(event)) follow(); };
     window.addEventListener('storage', sync);
     error = false;
     store.onEdit = () => { void persist('edit'); };
     store.onStart = start => clock?.advance(start);
     store.onRewind = ms => {
-      if (!loading && board?.instance === slot?.saved?.instance) slot?.correctClock(ms);
+      if (!loading && board) slot?.correctClock(ms, board.instance);
     };
     if (slot?.saved && resume(slot.saved)) void showBoard(slot, true);
     else void newGame(link ? 'medium' : 'easy');

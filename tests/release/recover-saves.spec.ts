@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { board, date, holdSave, nearlyFinished, original, saveOrder, shareWinningTime, wins } from './session-fixtures';
+import type { SavedGreco } from '../../src/lib/storage';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -317,8 +318,24 @@ test('a daily with no initial save times the winning edit between display update
   expect(await wins(page, 'daily')).toBe(0);
 });
 
-test('a daily with no initial save follows a peer win and Undo', async ({ context, page }) => {
-  const peer = await context.newPage();
+test('a clock rewind before the first successful save keeps the displayed time on reload', async ({ page }) => {
+  await page.clock.install({ time: at(-10) });
+  await page.clock.pauseAt(at(0));
+  await prepareUnsavedDaily(page);
+  await page.clock.runFor(30000);
+  await expect(page.getByRole('timer')).toContainText('0:30');
+  await page.clock.setSystemTime(at(10));
+  await page.clock.runFor(500);
+  await expect(page.getByRole('timer')).toContainText('0:30');
+  await page.evaluate(() => { document.body.dataset.allowSave = 'yes'; });
+  await page.reload();
+  await expect(first(page)).toHaveText('');
+  const saved = await board(page, slot);
+  expect(saved.cells.join('')).toBe('0' + original.solution.slice(1));
+  expect(saved.elapsedMs).toBe(30000);
+});
+
+async function sharePeerWin(page: Page, peer: Page) {
   await page.clock.setFixedTime(at(0));
   await prepareUnsavedDaily(page);
   await prepareUnsavedDaily(peer);
@@ -334,8 +351,117 @@ test('a daily with no initial save follows a peer win and Undo', async ({ contex
   await expect(peer.locator('.solved .time')).toContainText('0:30');
   await expect(page.locator('.solved .time')).toContainText('0:30');
   expect(await shareWinningTime(page)).toContain(' · 0:30 · ');
+}
+
+test('a daily with no initial save follows a peer win and Undo', async ({ context, page }) => {
+  const peer = await context.newPage();
+  await sharePeerWin(page, peer);
   await peer.getByRole('button', { name: 'Undo' }).click();
   await expect(first(page)).toHaveText('');
   await expect(page.locator('.solved')).toHaveCount(0);
   expect(await wins(page, 'daily')).toBe(1);
 });
+
+test('replaying a pruned daily after a peer win leaves the slot empty and counts once', async ({ context, page }) => {
+  const peer = await context.newPage();
+  await sharePeerWin(page, peer);
+  await peer.clock.setFixedTime(at(86400));
+  await peer.goto('/daily/sudoku');
+  await expect(peer.getByRole('grid')).toBeVisible();
+  const stored = () => page.evaluate(k => localStorage.getItem(k), 'ml:game:' + slot);
+  await expect.poll(stored).toBeNull();
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(first(page)).toHaveText('');
+  await first(page).click();
+  await page.keyboard.press(original.solution[0]);
+  await expect(page.locator('.solved .time')).toContainText('0:30');
+  await drain(page);
+  const stats = await page.evaluate(() => JSON.parse(localStorage.getItem('ml:stats')!)['sudoku:daily']);
+  expect(stats).toEqual({ solved: 1, totalMs: 30000, bestMs: 30000 });
+  expect(await stored()).toBeNull();
+  const fresh = await context.newPage();
+  await fresh.goto(url);
+  await expect(first(fresh)).toHaveText('');
+  expect(await board(fresh, slot)).toMatchObject({ instance: original.instance, recorded: false, solved: false });
+  expect(await wins(fresh, 'daily')).toBe(1);
+});
+
+test('a tab denied the peer win still respects its deletion before the first local save', async ({ context, page }) => {
+  const peer = await context.newPage();
+  await page.clock.setFixedTime(at(0));
+  await prepareUnsavedDaily(page);
+  await prepareUnsavedDaily(peer);
+  const key = 'ml:game:' + slot;
+  await page.evaluate(key => {
+    const read = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (k) {
+      if (this === localStorage && k === key) throw new DOMException('Denied', 'SecurityError');
+      return read.call(this, k);
+    };
+    window.addEventListener('storage', event => {
+      if (event.key !== key) return;
+      if (event.newValue === null) {
+        Storage.prototype.getItem = read;
+        document.body.dataset.allowSave = 'yes';
+      } else document.body.dataset.peerSaved = 'yes';
+    });
+  }, key);
+  await peer.evaluate(() => { document.body.dataset.allowSave = 'yes'; });
+  await peer.keyboard.press(original.solution[0]);
+  await expect(peer.locator('.solved')).toBeVisible();
+  await expect(page.locator('body')).toHaveAttribute('data-peer-saved', 'yes');
+  await peer.clock.setFixedTime(at(86400));
+  await peer.goto('/daily/sudoku');
+  await expect(page.locator('body')).toHaveAttribute('data-allow-save', 'yes');
+  await expect(first(page)).toHaveText('');
+  await page.keyboard.press(original.solution[0]);
+  await expect(page.locator('.solved')).toBeVisible();
+  await drain(page);
+  expect(await wins(page, 'daily')).toBe(1);
+  expect(await page.evaluate(k => localStorage.getItem(k), key)).toBeNull();
+});
+
+async function finishGreco(page: Page, time?: Date) {
+  await page.evaluate(ms => {
+    if (ms !== undefined) Date.now = () => ms;
+    for (let i = 0; i < 50; i++) document.querySelector<HTMLElement>('.hint-btn')!.click();
+  }, time?.getTime());
+  await drain(page);
+  await expect(page.locator('.solved .time')).toBeVisible();
+}
+
+for (const previous of ['unfinished', 'won']) {
+  test('two failed saves keep a new clock separate from the ' + previous + ' game', async ({ page }) => {
+    const free = 'play:grecolatin';
+    const key = 'ml:game:' + free;
+    await page.clock.setFixedTime(at(0));
+    await page.goto('/play/grecolatin');
+    await expect(page.getByRole('grid')).toBeVisible();
+    await page.clock.setFixedTime(at(120));
+    await expect(page.getByRole('timer')).toContainText('2:00');
+    if (previous === 'won') await finishGreco(page);
+    else await page.locator('.hint-btn').click();
+    await drain(page);
+    const prior = await board<SavedGreco>(page, free);
+    expect(prior).toMatchObject({ difficulty: 'easy', elapsedMs: 120000, recorded: previous === 'won' });
+    await failNextWrite(page, key);
+    await page.locator('.diffs button').last().click();
+    await expect(page.locator('body')).toHaveAttribute('data-failed', key);
+    await expect(page.getByRole('timer')).toContainText('0:00');
+    await page.evaluate(() => { delete document.body.dataset.failed; });
+    await page.clock.setFixedTime(at(125));
+    await expect(page.getByRole('timer')).toContainText('0:05');
+    await failNextWrite(page, key);
+    await page.locator('.hint-btn').click();
+    await drain(page);
+    await expect(page.locator('body')).toHaveAttribute('data-failed', key);
+    expect(await board(page, free)).toEqual(prior);
+    await finishGreco(page, at(130));
+    expect(await board(page, free)).toMatchObject({ difficulty: 'expert', elapsedMs: 10000, recorded: true });
+    const stats = await page.evaluate(() => JSON.parse(localStorage.getItem('ml:stats')!)['grecolatin:expert']);
+    expect(stats).toEqual({ solved: 1, totalMs: 10000, bestMs: 10000 });
+    await expect(page.locator('.solved .time')).toContainText('0:10');
+    await page.reload();
+    await expect(page.locator('.solved .time')).toContainText('0:10');
+  });
+}

@@ -99,9 +99,16 @@ export function createStorage(backend: StorageLike) {
       return call<Snapshot | null>('resume', [save, type, daily]);
     }
     let seen = readBoard() ?? null;
+    // Keep the old position as the write guard for a replacement. Its
+    // clock and recorded flag belong to the game the player left.
+    let replacing = false;
+    let hadSave = seen !== null;
     function latest() {
       const saved = readBoard();
-      if (saved) observe?.(saved);
+      if (saved) {
+        hadSave = true;
+        if (!replacing) observe?.(saved);
+      }
       return saved;
     }
     // Applying an edit can precede its return to the editor.
@@ -123,13 +130,14 @@ export function createStorage(backend: StorageLike) {
     }
 
     function commit(next: Snapshot, reason: Reason | 'clock', accepted?: Accepted, retrying?: Unwritten): Snapshot | null {
+      if (replacing && reason !== 'new') return null;
       const stored = latest();
       const before = retrying ? retrying.before : seen;
       const retryWin = reason === 'edit' && retrying?.next.solved && next.solved;
       // On a denied read, compute the local result from the last known
       // position. Only a successful read can authorize a write.
       const change = call<Write | null>('checkpoint', {
-        seen: before, stored: stored === undefined ? before : stored, next, reason: retryWin ? 'retrywin' : reason
+        seen: before, stored: stored === undefined ? before : stored, hadSave, next, reason: retryWin ? 'retrywin' : reason
       });
       if (change === null) return stored ?? null;
       if (stored === undefined || !saveGame(slot, change.save)) {
@@ -139,6 +147,8 @@ export function createStorage(backend: StorageLike) {
         return null;
       }
       seen = change.save;
+      replacing = false;
+      hadSave = true;
       observe?.(seen);
       if (change.count) {
         scores.push({ difficulty: seen.difficulty, elapsedMs: seen.elapsedMs });
@@ -178,7 +188,10 @@ export function createStorage(backend: StorageLike) {
       }
       // Replacing a failed edit still needs to retry outstanding scores.
       retry();
-      if (reason === 'new') unwritten = undefined;
+      if (reason === 'new') {
+        unwritten = undefined;
+        replacing = seen !== null;
+      }
       if (!unwritten) return commit(next, replaced?.reason ?? reason, accepted, replaced);
       // Preserve a first finish and the newest position after Undo until
       // both can be written in that order.
@@ -186,9 +199,10 @@ export function createStorage(backend: StorageLike) {
       return null;
     }
 
-    function correctClock(elapsedMs: number) {
-      const position = unwritten?.next ?? seen;
+    function correctClock(elapsedMs: number, instance?: string) {
+      const position = unwritten?.next ?? (replacing ? null : seen);
       if (!position || position.solved || position.recorded || elapsedMs <= position.elapsedMs) return;
+      if (instance !== undefined && position.instance !== instance) return;
       if (applied < issued) {
         // A rewind can arrive while a move is waiting for the save lock.
         // Include the longest displayed time in that move's guarded write.
@@ -208,11 +222,19 @@ export function createStorage(backend: StorageLike) {
     return {
       key,
       correctClock,
-      get saved() { return seen; },
+      changed(event: StorageEvent) {
+        if (event.key !== key || event.storageArea !== backend) return false;
+        // A daily can be pruned before this tab can read the winning save.
+        // A deletion still tells us the slot was previously occupied.
+        if (event.oldValue !== null) hadSave = true;
+        return true;
+      },
+      get saved() { return replacing ? null : seen; },
       get pendingWin() { return !!unwritten?.next.solved; },
       refresh() {
         unwritten = undefined;
         sharedWin = undefined;
+        replacing = false;
         seen = latest() ?? null;
         return seen;
       },
@@ -230,7 +252,7 @@ export function createStorage(backend: StorageLike) {
         // the visible result, and hide it after Undo.
         const editor = unwritten?.afterWin ?? unwritten?.next;
         const localWin = editor?.solved && unwritten ? { ...editor, elapsedMs: unwritten.next.elapsedMs } : undefined;
-        if (!saved) return localWin;
+        if (!saved || replacing) return localWin;
         // Compare Undo with the result on screen. The original position
         // remains the write guard even if the first save never succeeded.
         const update = call<'progress' | 'clock' | 'win' | null>('follow', {
