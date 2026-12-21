@@ -84,6 +84,35 @@ test('a shared time advances the live clock without clearing Greco-Latin undo or
   }
 });
 
+test('resuming a stopped clock includes the wait and leaves a running timer alone', () => {
+  vi.useFakeTimers();
+  const { instance, solution } = saves['daily:sudoku:2026-12-20'].data;
+  const store = new GameStore();
+  const started = vi.fn();
+  store.onStart = started;
+  try {
+    store.loadBoard({ type: 'sudoku', instance, solution });
+    store.hintsUsed = 2;
+    vi.advanceTimersByTime(2000);
+    store.stopTimer();
+    vi.advanceTimersByTime(1500);
+    store.resumeTimer();
+    expect(store.elapsedMs).toBe(3500);
+    expect(store.hintsUsed).toBe(2);
+    store.resumeTimer();
+    expect(started).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(250);
+    expect(store.elapsedMs).toBe(3750);
+    store.stopTimer();
+    vi.setSystemTime(Date.now() - 1500);
+    store.resumeTimer();
+    expect(store.elapsedMs).toBe(3750);
+  } finally {
+    store.stopTimer();
+    vi.useRealTimers();
+  }
+});
+
 test('Greco-Latin replaces local edits with both saved dimensions and the hint count', () => {
   const save = saves['daily:grecolatin:2026-12-20'].data as SavedGreco;
   const board: Board = { type: 'grecolatin', instance: save.instance, solution: '' };

@@ -87,8 +87,11 @@ export function createStorage(backend: StorageLike) {
     const key = 'ml:game:' + slot;
     const latest = () => call<Snapshot | null>('resume', [loadGame(slot), type, daily]);
     let seen = latest();
-    let inFlight = 0;
-    let unapplied = 0;
+    // Keep an older result from blocking a newer one. If a denied request
+    // writes directly, skip earlier edits still waiting for the lock.
+    let issued = 0;
+    let applied = 0;
+    let returned = 0;
     let pendingTime = 0;
 
     function commit(next: Snapshot, reason: Reason | 'clock', accepted?: Accepted): Snapshot | null {
@@ -103,8 +106,8 @@ export function createStorage(backend: StorageLike) {
     }
 
     function correctClock(elapsedMs: number) {
-      if (!seen || seen.solved || elapsedMs <= seen.elapsedMs) return;
-      if (unapplied) {
+      if (!seen || seen.solved || seen.recorded || elapsedMs <= seen.elapsedMs) return;
+      if (applied < issued) {
         // A rewind can arrive while a move is waiting for the save lock.
         // Include the longest displayed time in that move's guarded write.
         pendingTime = Math.max(pendingTime, elapsedMs);
@@ -121,14 +124,20 @@ export function createStorage(backend: StorageLike) {
       correctClock,
       get saved() { return seen; },
       refresh() { seen = latest(); return seen; },
-      follow(restore: (snapshot: Snapshot) => number | void, advanceClock?: (ms: number) => void) {
+      follow(
+        restore: (snapshot: Snapshot) => number | void,
+        advanceClock?: (ms: number) => void,
+        rejected?: Snapshot
+      ) {
         // A queued edit still belongs to the board that produced it. Advance
         // the snapshot only after the last write and a successful restore.
-        if (inFlight || !seen) return;
+        if (returned < issued || !seen) return;
         const saved = latest();
         if (!saved) return;
-        const update = call<'progress' | 'clock' | null>('follow', [seen, saved]);
+        const update = call<'progress' | 'clock' | 'win' | null>('follow', { seen, saved, rejected });
         if (!update) return;
+        // Share the counted result without letting a stale tab edit the win.
+        if (update === 'win') return saved;
         if (update === 'clock') {
           advanceClock?.(saved.elapsedMs);
           seen = saved;
@@ -140,12 +149,12 @@ export function createStorage(backend: StorageLike) {
       },
       async persist(next: Snapshot, reason: Reason, accepted?: Accepted) {
         if (reason === 'new') pendingTime = 0;
-        inFlight++;
-        unapplied++;
+        const edit = ++issued;
         try {
           return await writeBeforeExit(backend, key, () => {
+            if (edit < applied) return latest();
             // Once this write runs it can no longer carry another correction.
-            unapplied--;
+            applied = edit;
             const rewind = pendingTime;
             pendingTime = 0;
             const save = rewind > next.elapsedMs ? { ...next, elapsedMs: rewind } : next;
@@ -158,9 +167,8 @@ export function createStorage(backend: StorageLike) {
             return collision;
           });
         } finally {
-          // Keep follow() waiting until the decision returns to the editor.
-          // Otherwise a rejected win can display a banner over the new move.
-          inFlight--;
+          // Only the newest edit still owns the screen.
+          returned = Math.max(returned, edit);
         }
       }
     };

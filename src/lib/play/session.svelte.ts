@@ -49,21 +49,19 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
   }
 
   function showEdit(next: Snapshot, accepted: number | undefined, collision?: Snapshot | null) {
-    // When two tabs finish the same game, share the result that counted.
-    if (next.solved && collision?.solved &&
-      next.instance === collision.instance && next.difficulty === collision.difficulty) {
-      store.elapsedMs = collision.elapsedMs;
-      store.hintsUsed = collision.hintsUsed;
-    } else if (accepted !== undefined) {
+    if (accepted !== undefined) {
       // Rust can accept a longer time while the edit waits for the save lock.
       // The winning clock has stopped. Update it before showing the banner.
       if (next.solved) store.elapsedMs = accepted;
       else store.advanceClock(accepted);
     }
     solved = next.solved;
-    if (collision) follow();
+    // A storage event can arrive while a successful save is returning too.
+    follow(collision ? next : undefined);
     // A competing edit can turn an attempted win back into an active game.
     if (solved) leaveClock();
+    // An intervening Undo can supersede a rejected finish without a restore.
+    else if (clock) store.resumeTimer();
   }
 
   async function persist(reason: 'new' | 'leave' | 'edit') {
@@ -88,15 +86,23 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     return collision;
   }
 
-  function follow() {
+  function follow(rejected?: Snapshot) {
     if (loading || error || !board) return;
     try {
-      active?.slot?.follow(save => {
-        const elapsedMs = Math.max(save.elapsedMs, store.elapsedNow());
+      const win = active?.slot?.follow(save => {
+        const elapsedMs = save.recorded ? save.elapsedMs : Math.max(save.elapsedMs, store.elapsedNow());
         store.restore({ ...save, elapsedMs });
+        if (save.recorded) {
+          store.stopTimer();
+          leaveClock();
+        }
         solved = save.solved;
         return elapsedMs;
-      }, ms => store.advanceClock(ms));
+      }, ms => store.advanceClock(ms), rejected);
+      if (win) {
+        store.elapsedMs = win.elapsedMs;
+        store.hintsUsed = win.hintsUsed;
+      }
     } catch { /* An invalid save from another tab does not replace this game. */ }
   }
 
@@ -106,7 +112,7 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
       const current = { type: active.type, instance: save.instance, solution: 'solution' in save ? save.solution : '' };
       store.loadBoard(current);
       store.restore(save);
-      if (save.solved) store.stopTimer();
+      if (save.solved || save.recorded) store.stopTimer();
       if (!active.link) difficulty = save.difficulty as Difficulty;
       board = current;
       solved = save.solved;

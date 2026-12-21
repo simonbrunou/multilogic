@@ -385,3 +385,23 @@ it('releases the save lock on pagehide even while the writer awaits a posted mes
   await pending;
   expect(accepted).toHaveBeenCalledOnce();
 });
+
+it('does not replay an older queued edit after a newer write bypasses a denied lock', async () => {
+  const storage = memory();
+  storage.saveGame(sudoku, start);
+  const slot = storage.open(sudoku, 'sudoku', true);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const denied = new DOMException('Denied', 'SecurityError');
+  const request = vi.fn<(_key: string, commit: () => void) => Promise<void>>();
+  request.mockImplementationOnce((_key, commit) => gate.then(commit)).mockRejectedValueOnce(denied);
+  vi.stubGlobal('navigator', { locks: { request } });
+  const first = slot.persist({ ...start, notes: [] }, 'edit');
+  const latest = { ...start, notes: [], hintsUsed: start.hintsUsed + 1 };
+  await slot.persist(latest, 'edit');
+  expect(storage.loadGame(sudoku)).toEqual(latest);
+  release();
+  await first;
+  expect(storage.loadGame(sudoku)).toEqual(latest);
+  expect(slot.saved).toEqual(latest);
+});

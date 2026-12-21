@@ -18,6 +18,10 @@ export class Clock {
     if (this.timer !== null && ms > this.elapsedNow()) this.startTimer(ms, this.hintsUsed);
   }
 
+  resumeTimer(): void {
+    if (this.timer === null) this.startTimer(Math.max(this.elapsedMs, Date.now() - this.startedAt), this.hintsUsed);
+  }
+
   protected startTimer(elapsedMs = 0, hintsUsed = 0): void {
     this.stopTimer();
     this.elapsedMs = elapsedMs;

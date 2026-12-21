@@ -78,6 +78,7 @@ pub struct Save {
 pub enum Update {
     Progress,
     Clock,
+    Win,
 }
 
 impl Save {
@@ -100,12 +101,15 @@ impl Save {
             && self.instance == other.instance
     }
 
-    fn same_play(&self, other: &Self) -> bool {
+    fn same_position(&self, other: &Self) -> bool {
         self.same_board(other)
             && self.progress == other.progress
             && self.hints_used == other.hints_used
             && self.solved == other.solved
-            && self.recorded == other.recorded
+    }
+
+    fn same_play(&self, other: &Self) -> bool {
+        self.same_position(other) && self.recorded == other.recorded
     }
 
     /// Only refresh a shared, unfinished board. A timer update alone must
@@ -126,6 +130,40 @@ impl Save {
         } else {
             None
         }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct Follow {
+    seen: Save,
+    saved: Save,
+    #[serde(default)]
+    rejected: Option<Save>,
+}
+
+impl Follow {
+    pub fn decide(&self) -> Option<Update> {
+        let Self {
+            seen,
+            saved,
+            rejected,
+        } = self;
+        if let Some(editor) = rejected {
+            if !seen.same_board(saved) || !editor.same_board(saved) {
+                return None;
+            }
+            // Don't reveal a solution to a player who is still working.
+            if saved.solved {
+                return editor.solved.then_some(Update::Win);
+            }
+            // Undo can bring storage back to the last position this tab saw.
+            // The rejected edit is still on the screen. Only the save knows
+            // whether a win for this board has already counted.
+            if !editor.same_position(saved) || !seen.same_play(saved) {
+                return Some(Update::Progress);
+            }
+        }
+        seen.update_from(saved)
     }
 }
 
@@ -174,7 +212,12 @@ impl Checkpoint {
                     if !latest.same_board(&next) {
                         return None;
                     }
-                    next.elapsed_ms = next.elapsed_ms.max(latest.elapsed_ms);
+                    // Undo and replay don't change the time already counted.
+                    next.elapsed_ms = if latest.recorded {
+                        latest.elapsed_ms
+                    } else {
+                        next.elapsed_ms.max(latest.elapsed_ms)
+                    };
                 }
             }
             _ => return None,
@@ -246,6 +289,52 @@ mod tests {
         assert!(write(&start, &undo.save, end.clone(), Reason::Edit).is_none());
         let again = write(&undo.save, &undo.save, end, Reason::Edit).unwrap();
         assert!(!again.count && again.save.recorded);
+    }
+
+    #[test]
+    fn a_counted_game_keeps_its_finish_time_through_undo_leave_and_replay() {
+        let start = game();
+        let mut solved = game();
+        solved.solved = true;
+        let first = write(&start, &start, solved.clone(), Reason::Edit).unwrap();
+        let won = first.save;
+        let mut undo = start.clone();
+        undo.elapsed_ms += 1000;
+        let open = write(&won, &won, undo.clone(), Reason::Edit).unwrap().save;
+        assert!(open.recorded && !open.solved);
+        assert_eq!(open.elapsed_ms, won.elapsed_ms);
+        assert!(write(&open, &open, undo, Reason::Leave).is_none());
+        solved.elapsed_ms += 2000;
+        let second = write(&open, &open, solved.clone(), Reason::Edit).unwrap();
+        assert_eq!(second.save, won);
+        assert!(!second.count);
+        let fresh = write(&open, &open, solved, Reason::New).unwrap();
+        assert_eq!(fresh.save.elapsed_ms, start.elapsed_ms + 2000);
+    }
+
+    #[test]
+    fn a_rejected_edit_compares_the_visible_position_with_the_latest_save() {
+        let mut editor = game();
+        editor.solved = true;
+        let mut state = Follow {
+            seen: game(),
+            saved: game(),
+            rejected: Some(editor),
+        };
+        assert_eq!(state.decide(), Some(Update::Progress));
+        state.saved.recorded = true;
+        assert_eq!(state.decide(), Some(Update::Progress));
+        state.saved.solved = true;
+        assert_eq!(state.decide(), Some(Update::Win));
+        state.saved.instance = "replacement".into();
+        assert_eq!(state.decide(), None);
+        state.saved.instance = state.seen.instance.clone();
+        state.rejected = Some(game());
+        assert_eq!(state.decide(), None);
+        state.saved.solved = false;
+        assert_eq!(state.decide(), Some(Update::Progress));
+        state.seen = state.saved.clone();
+        assert_eq!(state.decide(), None);
     }
 
     #[test]
