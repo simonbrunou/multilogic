@@ -140,6 +140,8 @@ pub struct Follow {
     #[serde(default)]
     rejected: Option<Save>,
     #[serde(default)]
+    returning: bool,
+    #[serde(default)]
     pending: Option<Save>,
 }
 
@@ -149,6 +151,7 @@ impl Follow {
             seen,
             saved,
             rejected,
+            returning,
             pending,
         } = self;
         // A clock update alone leaves a pending edit eligible. If the first
@@ -170,9 +173,9 @@ impl Follow {
             if !editor.same_position(saved) || !unchanged {
                 return Some(Update::Progress);
             }
-            // Both tabs can undo while a failed finish is retried. Restart
-            // the stopped timer without replacing the editor's Redo history.
-            if !saved.recorded && pending.is_none() {
+            // An active edit already restarts its timer. A retry on departure
+            // has no such callback. Keep Redo when both tabs undo.
+            if *returning && !saved.recorded && pending.is_none() {
                 return Some(Update::Resume);
             }
         }
@@ -495,6 +498,7 @@ mod tests {
             seen: Some(game()),
             saved: game(),
             rejected: None,
+            returning: false,
             pending: Some(finish),
         };
         assert_eq!(state.decide(), None);
@@ -520,6 +524,7 @@ mod tests {
             seen: Some(game()),
             saved: game(),
             rejected: Some(editor),
+            returning: false,
             pending: None,
         };
         assert_eq!(state.decide(), Some(Update::Progress));
@@ -544,6 +549,7 @@ mod tests {
             seen: Some(game()),
             saved: game(),
             rejected: Some(game()),
+            returning: true,
             pending: None,
         };
         assert_eq!(state.decide(), Some(Update::Resume));
@@ -558,6 +564,21 @@ mod tests {
         state.seen = Some(state.saved.clone());
         state.rejected = Some(game());
         assert_eq!(state.decide(), None);
+    }
+
+    #[test]
+    fn a_rejected_undo_in_the_active_editor_only_follows_a_longer_clock() {
+        let mut saved = game();
+        let decision = |saved: &Save| {
+            serde_json::from_value::<Follow>(json!({
+                "seen": game(), "saved": saved, "rejected": game()
+            }))
+            .unwrap()
+            .decide()
+        };
+        assert_eq!(decision(&saved), None);
+        saved.elapsed_ms += 1000;
+        assert_eq!(decision(&saved), Some(Update::Clock));
     }
 
     #[test]

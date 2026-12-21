@@ -279,6 +279,61 @@ it.each([start.elapsedMs, 30000])(
   }
 );
 
+it.each(['denied read', 'failed write'])(
+  'uses the initial board on return after a %s and a rejected retry', async failure => {
+    const page = new EventTarget();
+    vi.stubGlobal('window', page);
+    const { storage, full, unreadable, backend } = setup();
+    if (failure === 'denied read') unreadable.add(key);
+    else {
+      storage.clearGame(slot);
+      full.add(key);
+    }
+    const local = storage.open(slot, 'sudoku', true);
+    expect(local.saved).toBeNull();
+    await local.persist(start, 'new');
+    await local.persist(win, 'edit');
+    await local.persist(start, 'edit');
+    expect(local.pendingWin).toBe(true);
+    unreadable.clear();
+    full.clear();
+    storage.saveGame(slot, move, 'peer');
+    page.dispatchEvent(new Event('pagehide'));
+    expect(storage.loadGame(slot)).toEqual(move);
+    expect(local.pendingWin).toBe(false);
+    const current = { ...start, elapsedMs: 30000 };
+    storage.saveGame(slot, current, 'peer');
+    const write = vi.spyOn(backend, 'setItem');
+    const restore = vi.fn();
+    const resume = vi.fn(() => local.saved);
+    page.dispatchEvent(new Event('pageshow'));
+    local.follow(restore, undefined, undefined, resume);
+    local.follow(restore, undefined, undefined, resume);
+    expect(resume).toHaveBeenCalledOnce();
+    expect(resume).toHaveReturnedWith(current);
+    expect(restore).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+    expect(await local.persist(move, 'edit')).toBeNull();
+    expect(storage.loadGame(slot)).toEqual({ ...move, elapsedMs: 30000 });
+    expect(storage.getStats('sudoku', 'daily').solved).toBe(0);
+  }
+);
+
+it.each([start.elapsedMs, 30000])(
+  'leaves the active editor in charge of its timer after a rejected Undo at %i ms', elapsedMs => {
+    const { session, storage } = setup();
+    storage.saveGame(slot, { ...start, elapsedMs });
+    const restore = vi.fn();
+    const clock = vi.fn();
+    const resume = vi.fn();
+    session.follow(restore, clock, { attempted: start, stored: move }, resume);
+    expect(restore).not.toHaveBeenCalled();
+    expect(resume).not.toHaveBeenCalled();
+    if (elapsedMs > start.elapsedMs) expect(clock).toHaveBeenCalledExactlyOnceWith(elapsedMs);
+    else expect(clock).not.toHaveBeenCalled();
+  }
+);
+
 it.each(['unchanged', 'another move', 'reopened'])(
   'checks a prior daily before a delayed departure when the new position is %s', async action => {
     const { storage } = setup();

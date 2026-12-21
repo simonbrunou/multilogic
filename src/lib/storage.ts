@@ -153,7 +153,7 @@ export function createStorage(backend: StorageLike) {
     let pendingTime = 0;
     const pending = new Map<number, () => Snapshot | null>();
     let unwritten: Unwritten | undefined;
-    let rejectedOnHide: RejectedEdit | undefined;
+    let rejectedOnHide: ReturnType<typeof retry>;
     let sharedWin: Snapshot | undefined;
     const scores: { difficulty: string; elapsedMs: number }[] = [];
 
@@ -250,7 +250,7 @@ export function createStorage(backend: StorageLike) {
         time: failed.time,
         accepted: failed.accepted
       });
-      if (collision) return { attempted: pendingPosition(failed), stored: collision };
+      if (collision) return { attempted: pendingPosition(failed), stored: collision, initial: failed.initial };
     }
 
     function flushFailed() {
@@ -307,11 +307,15 @@ export function createStorage(backend: StorageLike) {
 
     // Compare Undo with the result on screen. The original position remains
     // the write guard even if the first save never succeeded.
-    function comparePosition(saved: Snapshot, editor?: Snapshot, rejected?: Snapshot) {
+    function comparePosition(saved: Snapshot, editor?: Snapshot, conflict?: RejectedEdit) {
+      // After a failed first save, seen can still be empty. Use the
+      // initial board for the comparison even after retry cleared unwritten.
+      const departure = conflict === rejectedOnHide ? rejectedOnHide : undefined;
       return call<'progress' | 'clock' | 'resume' | 'win' | null>('follow', {
-        seen: sharedWin ?? seen ?? unwritten?.initial ?? null,
+        seen: sharedWin ?? seen ?? unwritten?.initial ?? departure?.initial ?? null,
         saved,
-        rejected,
+        rejected: conflict?.attempted,
+        returning: departure !== undefined,
         pending: editor ?? sharedWin
       });
     }
@@ -355,7 +359,7 @@ export function createStorage(backend: StorageLike) {
         const editor = unwritten && pendingPosition(unwritten);
         const localWin = editor?.solved ? editor : undefined;
         if (!saved || state === 'replacing' || state === 'rejected') return localWin;
-        const update = comparePosition(saved, editor, conflict?.attempted);
+        const update = comparePosition(saved, editor, conflict);
         rejectedOnHide = undefined;
         if (!update) return localWin;
         // Share the counted result without letting a stale tab edit the win.

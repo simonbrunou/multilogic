@@ -165,6 +165,79 @@ for (const retry of ['Undo', 'pagehide', 'pagehide after Undo', 'pagehide after 
   });
 }
 
+async function failFirstSave(page: Page, denyReads: boolean) {
+  await missEvents(page);
+  await page.addInitScript(({ key, denyReads }) => {
+    if (sessionStorage.getItem('tried')) return;
+    sessionStorage.setItem('tried', 'yes');
+    const method = denyReads ? 'getItem' : 'setItem';
+    const blocked = new Proxy(Storage.prototype[method], {
+      apply(target, receiver, args) {
+        if (receiver !== localStorage || args[0] !== key || document.body.dataset.retry) {
+          return Reflect.apply(target, receiver, args);
+        }
+        document.body.dataset.failed = method;
+        throw new DOMException('Unavailable', denyReads ? 'SecurityError' : 'QuotaExceededError');
+      }
+    });
+    Object.defineProperty(Storage.prototype, method, { value: blocked });
+  }, { key, denyReads });
+  await page.goto(url);
+  await expect(page.getByRole('grid')).toBeVisible();
+  await expect(page.locator('body')).toHaveAttribute('data-failed', denyReads ? 'getItem' : 'setItem');
+}
+
+for (const failure of ['denied reads', 'full storage']) {
+  test('Redo survives a rejected retry after starting with ' + failure, async ({ context, page }) => {
+    await page.clock.setFixedTime(at(0));
+    const peer = await context.newPage();
+    await peer.goto('/');
+    await failFirstSave(page, failure === 'denied reads');
+    await page.clock.setFixedTime(at(10));
+    await firstThree(page);
+    await enter(page, 29, '2');
+    await drain(page);
+    await expect(page.locator('.solved .time')).toHaveText('Time 0:10');
+    const digits = [[22, 3], [23, 1], [28, 6], [29, 2]];
+    await page.clock.setFixedTime(at(12));
+    for (const [index] of digits.toReversed()) {
+      await page.getByRole('button', { name: 'Undo' }).click();
+      await drain(page);
+      await expect(page.locator('[data-cell="' + index + '"]')).toHaveText('');
+    }
+    expect(await peer.evaluate(k => localStorage.getItem(k), key)).toBeNull();
+    await page.clock.setFixedTime(at(20));
+    await peer.goto(url);
+    await enter(peer, 29, '4');
+    await drain(peer);
+    await page.clock.setFixedTime(at(30));
+    await page.evaluate(() => {
+      document.body.dataset.retry = 'yes';
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+    });
+    expect((await board(peer, slot)).cells[29]).toBe(4);
+    await peer.getByRole('button', { name: 'Undo' }).click();
+    await drain(peer);
+    expect((await board(peer, slot)).cells[29]).toBe(0);
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    await page.clock.setFixedTime(at(50));
+    await expect(page.getByRole('timer')).toContainText('0:50');
+    expect(await page.evaluate(() => localStorage.getItem('ml:stats'))).toBeNull();
+    for (const [index, digit] of digits) {
+      await page.getByRole('button', { name: 'Redo' }).click();
+      await drain(page);
+      await expect(page.locator('[data-cell="' + index + '"]')).toHaveText(String(digit));
+      expect((await board(page, slot)).cells[index]).toBe(digit);
+    }
+    await expect(page.locator('.solved .time')).toHaveText('Time 0:50');
+    expect(await shareWinningTime(page)).toContain(' · 0:50 · ');
+    await page.reload();
+    await expect(page.locator('.solved .time')).toHaveText('Time 0:50');
+    const stats = await page.evaluate(() => JSON.parse(localStorage.getItem('ml:stats')!)['kakuro:daily']);
+    expect(stats).toEqual({ solved: 1, totalMs: 50000, bestMs: 50000 });
+  });
+}
+
 for (const removed of [true, false]) {
   const result = removed ? 'keeps a pruned slot empty' : 'saves the unfinished board';
   test('leaving an unsaved daily while writes are queued ' + result, async ({ context, page }) => {
