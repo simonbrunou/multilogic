@@ -27,9 +27,10 @@
 		"replay": "bun run scripts/replay.ts",
 		"bench:workers": "node tests/release/measure-workers.ts",
 		"test:release": "playwright test --config tests/release/playwright.config.ts",
+		"test:dev": "playwright test --config tests/dev/playwright.config.ts",
 		"test:upgrade": "playwright test --config tests/updates/playwright.config.ts",
 		"check:rust": "cargo fmt --all --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked",
-		"check:all": "bun run check:rust && bun run wasm && bun run check && bun run check:engine && bun run lint && bun run test:coverage && bun run test:browser && CI=1 bun run test:e2e && bun run test:release",
+		"check:all": "bun run check:rust && bun run wasm && bun run check && bun run check:engine && bun run lint && bun run test:coverage && bun run test:browser && bun run test:dev && CI=1 bun run test:e2e && bun run test:release",
 		"serve": "bun serve.js",
 		"test:e2e": "playwright test"
 	},

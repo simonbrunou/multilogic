@@ -1,9 +1,19 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import adapter from '@sveltejs/adapter-static';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
 
+// On deep links the dev server sends CSP as a header, before the template runs.
+// SvelteKit hashes its own bootstrap. Include the early theme and language script too.
+const template = readFileSync('src/app.html', 'utf8').replaceAll('\r\n', '\n');
+const preferences = template.match(/<script id="preferences">([\s\S]*?)<\/script>/)?.[1];
+if (!preferences) throw new Error('Missing preferences script in src/app.html');
+const preferencesHash = createHash('sha256').update(preferences).digest('base64');
+
 export default defineConfig({
+	server: { fs: { allow: ['target/game.wasm'] } },
 	worker: { format: 'es' },
 	plugins: [
 		sveltekit({
@@ -17,7 +27,7 @@ export default defineConfig({
 				mode: 'hash',
 				directives: {
 					'default-src': ['self'],
-					'script-src': ['self', 'wasm-unsafe-eval'],
+					'script-src': ['self', 'wasm-unsafe-eval', `sha256-${preferencesHash}`],
 					'style-src': ['self', 'unsafe-inline'],
 					'img-src': ['self', 'data:'],
 					'font-src': ['self'],

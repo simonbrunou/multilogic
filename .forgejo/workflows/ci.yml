@@ -80,6 +80,8 @@ jobs:
         run: bunx playwright install chromium
       - name: Component tests (Vitest browser mode)
         run: bun run test:browser
+      - name: Development server (Chromium)
+        run: bun run test:dev
       - name: E2E (Playwright)
         run: bun run test:e2e
       - name: Packaged app (Chromium)

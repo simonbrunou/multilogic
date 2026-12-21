@@ -16,6 +16,8 @@ bun run dev
 
 The dev server, JS tests and bundle builder read `target/game.wasm`. Rebuild after each Rust edit. Use `bun run wasm:edit` for repeated local changes and `bun run wasm` for a release build. Both write the same file.
 
+The worker can generate games without the fallback bundle. Run `bun run pregen` before starting the dev server to test fallback too.
+
 1. Reproduce a [player report](docs/agents/domain.md) with `bun run replay sudoku daily 2026-12-20`. Inspect the seed, board, solution, rating and next hint.
 2. Run `bun run check:rust` for the native tests, formatter and Clippy. For a smaller check see the [task table](AGENTS.md#start-with-the-player-report).
 3. Install Chromium with `bunx playwright install chromium`. Run `bun run check:all` to rebuild and test the app. Follow [release verification](docs/agents/release.md) for upgrades and rollback.
