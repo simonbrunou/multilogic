@@ -281,6 +281,16 @@ test('a peer can Undo its replay back to the position before a failed replay', a
   expect(await wins(page, 'daily')).toBe(1);
 });
 
+function fillSudoku(tab: Page, firstCell: number) {
+  return tab.evaluate(({ instance, solution, firstCell }) => {
+    for (let i = firstCell; i < instance.length; i++) {
+      if (instance[i] !== '0') continue;
+      document.querySelector<HTMLElement>('[data-cell="' + i + '"]')!.click();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: solution[i] }));
+    }
+  }, { ...original, firstCell });
+}
+
 async function prepareUnsavedDaily(tab: Page) {
   await tab.addInitScript(key => {
     const set = Storage.prototype.setItem;
@@ -294,13 +304,7 @@ async function prepareUnsavedDaily(tab: Page) {
   }, 'ml:game:' + slot);
   await tab.goto(url);
   await first(tab).click();
-  await tab.evaluate(({ instance, solution }) => {
-    for (let i = 1; i < instance.length; i++) {
-      if (instance[i] !== '0') continue;
-      document.querySelector<HTMLElement>('[data-cell="' + i + '"]')!.click();
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: solution[i] }));
-    }
-  }, original);
+  await fillSudoku(tab, 1);
   await drain(tab);
   await expect(tab.locator('body')).toHaveAttribute('data-blocked', '0' + original.solution.slice(1));
   await first(tab).click();
@@ -463,5 +467,136 @@ for (const previous of ['unfinished', 'won']) {
     await expect(page.locator('.solved .time')).toContainText('0:10');
     await page.reload();
     await expect(page.locator('.solved .time')).toContainText('0:10');
+  });
+}
+
+test('restarting the same Kakuro after a denied read keeps the next edit and the win', async ({ page }) => {
+  const free = 'play:kakuro';
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'Worker', { value: class { constructor() { throw new Error('offline'); } } });
+  });
+  await page.clock.setFixedTime(at(0));
+  await page.goto('/play/kakuro');
+  const medium = page.locator('.diffs button').nth(1);
+  await medium.click();
+  await expect.poll(() => board(page, free)).toMatchObject({ difficulty: 'medium', elapsedMs: 0 });
+  const original = await board(page, free);
+  const digits = original.solution.split(',').map(Number);
+  const playable = digits.flatMap((digit, i) => digit ? [i] : []);
+  expect(playable.length).toBeGreaterThan(1);
+  await page.clock.setFixedTime(at(3));
+  await expect(page.getByRole('timer')).toContainText('0:03');
+  const reads = await blockReads(page, 'ml:game:' + free);
+  await medium.click();
+  await expect(page.getByRole('timer')).toContainText('0:00');
+  await drain(page);
+  await expect(page.locator('body')).toHaveAttribute('data-read-denied', 'yes');
+  await reads.evaluate(restore => restore());
+  expect(await board(page, free)).toEqual(original);
+
+  async function play(index: number) {
+    await page.locator('[data-cell="' + index + '"]').click();
+    await page.keyboard.press(String(digits[index]));
+  }
+  await page.clock.setFixedTime(at(8));
+  await play(playable[0]);
+  await drain(page);
+  const saved = await board(page, free);
+  expect(saved.cells[playable[0]]).toBe(digits[playable[0]]);
+  expect(saved.elapsedMs).toBe(5000);
+  await page.clock.setFixedTime(at(13));
+  for (const index of playable.slice(1)) await play(index);
+  await expect(page.locator('.solved .time')).toContainText('0:10');
+  await page.reload();
+  await expect(page.locator('.solved .time')).toContainText('0:10');
+  expect(await board(page, free)).toMatchObject({ instance: original.instance, recorded: true, elapsedMs: 10000 });
+  const stats = await page.evaluate(() => JSON.parse(localStorage.getItem('ml:stats')!)['kakuro:medium']);
+  expect(stats).toEqual({ solved: 1, totalMs: 10000, bestMs: 10000 });
+});
+
+function blockReads(page: Page, key: string) {
+  return page.evaluateHandle(key => {
+    const read = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (k) {
+      if (this === localStorage && k === key) {
+        document.body.dataset.readDenied = 'yes';
+        throw new DOMException('Denied', 'SecurityError');
+      }
+      return read.call(this, k);
+    };
+    return () => { Storage.prototype.getItem = read; };
+  }, key);
+}
+
+test('a queued departure cannot recreate a daily after a denied read of the first win', async ({ context, page }) => {
+  const peer = await context.newPage();
+  const holder = await context.newPage();
+  await holder.goto('/');
+  await page.clock.setFixedTime(at(0));
+  await prepareUnsavedDaily(page);
+  await prepareUnsavedDaily(peer);
+  await page.clock.setFixedTime(at(10));
+  await page.keyboard.press(original.solution[0]);
+  await expect(page.locator('.solved .time')).toContainText('0:10');
+  const key = 'ml:game:' + slot;
+  expect(await page.evaluate(k => localStorage.getItem(k), key)).toBeNull();
+  const reads = await blockReads(page, key);
+  for (const tab of [page, peer]) await tab.evaluate(() => { document.body.dataset.allowSave = 'yes'; });
+  await peer.clock.setFixedTime(at(30));
+  await peer.keyboard.press(original.solution[0]);
+  await expect(peer.locator('.solved .time')).toContainText('0:30');
+  await expect(page.locator('body')).toHaveAttribute('data-read-denied', 'yes');
+  const gate = await holdSave(holder);
+  await gate.evaluate(state => state.acquired);
+  await page.locator('header a[href="/daily"]').click();
+  await expect(page.locator('a[href="/daily/sudoku"]')).toBeVisible();
+  expect(await saveOrder(holder)).toEqual([false]);
+  await peer.clock.setFixedTime(at(86400));
+  await peer.goto('/daily/sudoku');
+  await expect.poll(() => holder.evaluate(k => localStorage.getItem(k), key)).toBeNull();
+  await reads.evaluate(restore => restore());
+  await gate.evaluate(state => state.release());
+  await drain(page);
+  await expect(peer.getByRole('grid')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('a[href="/daily/sudoku"]')).toBeVisible();
+  const stats = await page.evaluate(() => JSON.parse(localStorage.getItem('ml:stats')!)['sudoku:daily']);
+  expect(stats).toEqual({ solved: 1, totalMs: 30000, bestMs: 30000 });
+  expect(await page.evaluate(k => localStorage.getItem(k), key)).toBeNull();
+});
+
+for (const state of ['finished', 'unfinished']) {
+  test('a reopened daily starts its own clock while the ' + state + ' tab stays open', async ({ context, page }) => {
+    const winner = await context.newPage();
+    await open(page, winner);
+    await winner.clock.setFixedTime(at(30));
+    await winner.keyboard.press(original.solution[0]);
+    await expect(winner.locator('.solved .time')).toContainText('0:30');
+    if (state === 'finished') {
+      await page.keyboard.press(original.solution[0]);
+      await expect(page.locator('.solved .time')).toContainText('0:30');
+    }
+    await winner.clock.setFixedTime(at(86400));
+    await winner.goto('/daily/sudoku');
+    await expect(winner.getByRole('grid')).toBeVisible();
+    const key = 'ml:game:' + slot;
+    await expect.poll(() => page.evaluate(k => localStorage.getItem(k), key)).toBeNull();
+    const fresh = await context.newPage();
+    await fresh.goto(url);
+    await first(fresh).click();
+    await page.waitForFunction(k => !!localStorage.getItem(k), key);
+    await drain(page);
+    expect(await board(fresh, slot)).toMatchObject({ elapsedMs: 0, solved: false, recorded: false });
+    await fresh.reload();
+    await first(fresh).click();
+    await fresh.clock.setFixedTime(at(86405));
+    await fillSudoku(fresh, 0);
+    await expect(fresh.locator('.solved .time')).toContainText('0:05');
+    expect(await shareWinningTime(fresh)).toContain(' · 0:05 · ');
+    const stats = await fresh.evaluate(() => JSON.parse(localStorage.getItem('ml:stats')!)['sudoku:daily']);
+    expect(stats).toEqual({ solved: 2, totalMs: 35000, bestMs: 5000 });
+    await fresh.reload();
+    await expect(fresh.locator('.solved .time')).toContainText('0:05');
+    expect(await board(fresh, slot)).toMatchObject({ elapsedMs: 5000, recorded: true });
   });
 }

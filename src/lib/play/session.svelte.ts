@@ -35,7 +35,7 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
   }
 
   async function showBoard(slot: Slot | undefined, resumed: boolean) {
-    if (slot && board) {
+    if (slot && !slot.pruned && board) {
       // A new game needs its clock even when storage rejected its first save.
       const position = resumed && slot.saved ? slot.saved : store.snapshot(board, active?.link ? 'daily' : difficulty);
       const joining = liveClock(slot.key, position, store.startedAt, resumed);
@@ -44,6 +44,7 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
         loading = true;
         await joining.ready;
         if (clock !== joining) return;
+        if (slot.pruned) leaveClock();
       }
     }
     loading = false;
@@ -119,6 +120,7 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
         solved = save.solved;
         return elapsedMs;
       }, ms => store.advanceClock(ms), rejected);
+      if (active?.slot?.pruned) leaveClock();
       if (win) {
         store.elapsedMs = win.elapsedMs;
         store.hintsUsed = win.hintsUsed;
@@ -190,7 +192,9 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
       if (active?.slot === slot && clock?.observe(save)) store.advanceClock(save.elapsedMs);
     });
     active = { type, slot, link };
-    const sync = (event: StorageEvent) => { if (slot?.changed(event)) follow(); };
+    const sync = (event: StorageEvent) => {
+      if (slot?.changed(event) && active?.slot === slot) follow();
+    };
     window.addEventListener('storage', sync);
     error = false;
     store.onEdit = () => { void persist('edit'); };
@@ -201,13 +205,13 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     if (slot?.saved && resume(slot.saved)) void showBoard(slot, true);
     else void newGame(link ? 'medium' : 'easy');
     return () => {
-      window.removeEventListener('storage', sync);
       request?.abort();
       store.stopTimer();
       store.onEdit = undefined;
       store.onStart = undefined;
       store.onRewind = undefined;
-      void persist('leave');
+      // Keep observing deletions until the final queued save has run.
+      void persist('leave').finally(() => window.removeEventListener('storage', sync));
       active = undefined;
       board = undefined;
     };

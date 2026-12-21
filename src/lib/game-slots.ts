@@ -8,14 +8,18 @@ export interface StorageLike {
 }
 
 // A writer must distinguish an unreadable key from a missing or invalid value.
-export function readJson<T>(backend: StorageLike, key: string): T | null | undefined {
+export function readJson<T>(backend: StorageLike, key: string, missing?: () => void): T | null | undefined {
   let raw: string | null;
   try { raw = backend.getItem(key); } catch { return undefined; }
-  try { return raw === null ? null : JSON.parse(raw); } catch { return null; }
+  if (raw === null) {
+    missing?.();
+    return null;
+  }
+  try { return JSON.parse(raw); } catch { return null; }
 }
 
-export function loadSlot<T>(backend: StorageLike, slot: string): T | null | undefined {
-  const env = readJson<{ version: number; data: T }>(backend, 'ml:game:' + slot);
+export function loadSlot<T>(backend: StorageLike, slot: string, missing?: () => void): T | null | undefined {
+  const env = readJson<{ version: number; data: T }>(backend, 'ml:game:' + slot, missing);
   if (env === undefined) return undefined;
   return env?.version === SCHEMA_VERSION ? env.data ?? null : null;
 }

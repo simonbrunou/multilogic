@@ -265,9 +265,13 @@ impl Checkpoint {
         let recorded = reason != Reason::New && seen.is_some_and(|s| s.recorded);
         let count = next.solved && !recorded;
         next.recorded = recorded || count;
-        if stored.as_ref().is_some_and(|latest| {
-            next == *latest || (reason == Reason::Edit && next.same_play(latest))
-        }) {
+        // A restart can reproduce the exact bytes of the old game. Return
+        // an accepted checkpoint so the editor can finish replacing it.
+        if reason != Reason::New
+            && stored.as_ref().is_some_and(|latest| {
+                next == *latest || (reason == Reason::Edit && next.same_play(latest))
+            })
+        {
             return None;
         }
         Some(Write { save: next, count })
@@ -371,6 +375,19 @@ mod tests {
         assert!(!second.count);
         let fresh = write(&open, &open, solved, Reason::New).unwrap();
         assert_eq!(fresh.save.elapsed_ms, start.elapsed_ms + 2000);
+    }
+
+    #[test]
+    fn a_restart_can_match_the_original_but_cannot_replace_unseen_progress() {
+        let start = game();
+        let restart = write(&start, &start, start.clone(), Reason::New).unwrap();
+        assert_eq!(restart.save, start);
+        assert!(!restart.count);
+        assert!(write(&start, &start, start.clone(), Reason::Edit).is_none());
+        let mut moved = start.clone();
+        moved.hints_used += 1;
+        assert!(write(&start, &moved, start.clone(), Reason::New).is_none());
+        assert!(write(&start, &moved, moved.clone(), Reason::New).is_none());
     }
 
     #[test]

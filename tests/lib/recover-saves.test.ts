@@ -434,3 +434,75 @@ it.each(['unfinished', 'finished', 'queued'])('a pruned peer win stays deleted w
   expect(storage.getStats('sudoku', 'daily')).toEqual({ solved: 1, totalMs: 30000, bestMs: 30000 });
   expect(storage.loadGame(slot)).toBeNull();
 });
+
+it.each(['read', 'write then same move', 'write then later move', 'peer move', 'peer win'])(
+  'rechecks the prior save on a repeated board after storage failure, %s', async action => {
+    const { storage, full, unreadable } = setup();
+    const free = 'play:sudoku';
+    const fresh = { ...start, difficulty: 'easy', cells: Array.from(start.instance, Number), elapsedMs: 0, hintsUsed: 0, notes: [] };
+    const first = { ...fresh, cells: start.cells, elapsedMs: 5000 };
+    const finish = { ...fresh, cells: win.cells, elapsedMs: 10000, solved: true };
+    const prior = action.startsWith('write') ? first : fresh;
+    storage.saveGame(free, prior);
+    const local = storage.open(free, 'sudoku', false);
+    const peer = storage.open(free, 'sudoku', false);
+    const deny = action.startsWith('write') ? full : unreadable;
+    deny.add('ml:game:' + free);
+    expect(await local.persist(fresh, 'new')).toBeNull();
+    deny.clear();
+    expect(storage.loadGame(free)).toEqual(prior);
+    const competing = action === 'peer win' ? { ...finish, elapsedMs: 30000 } : { ...first, hintsUsed: 3 };
+    const conflict = action.startsWith('peer');
+    if (conflict) await peer.persist(competing, 'edit');
+    const edit = action === 'write then later move' ? { ...first, elapsedMs: 5001 } : first;
+    await local.persist(edit, 'edit');
+    const other = { ...competing, recorded: competing.solved };
+    expect(storage.loadGame(free)).toEqual(conflict ? other : edit);
+    await local.persist(finish, 'edit');
+    await local.persist(finish, 'leave');
+    expect(storage.loadGame(free)).toEqual(conflict ? other : { ...finish, recorded: true });
+    const stats = storage.getStats('sudoku', 'easy');
+    if (action === 'peer win') expect(stats).toEqual({ solved: 1, totalMs: 30000, bestMs: 30000 });
+    else if (conflict) expect(stats.solved).toBe(0);
+    else expect(stats).toEqual(score);
+  }
+);
+
+it('retires the old daily after a deletion but still retries its missing statistics', async () => {
+  const { storage, full, session } = setup();
+  full.add('ml:stats');
+  await session.persist(win, 'edit');
+  expect(storage.loadGame(slot)).toEqual({ ...win, recorded: true });
+  storage.clearGame(slot);
+  const restore = vi.fn();
+  session.follow(restore);
+  full.clear();
+  const next = { ...start, elapsedMs: 0 };
+  await storage.open(slot, 'sudoku', true).persist(next, 'new');
+  session.follow(restore);
+  session.correctClock(60000);
+  await session.persist(move, 'edit');
+  await session.persist(win, 'leave');
+  expect(restore).not.toHaveBeenCalled();
+  expect(storage.loadGame(slot)).toEqual(next);
+  expect(storage.getStats('sudoku', 'daily')).toEqual(score);
+});
+
+it('a stale clock and pending move cannot change the daily after the tab saw it disappear', async () => {
+  const { storage, full, session } = setup();
+  full.add(key);
+  await session.persist(move, 'edit');
+  full.clear();
+  storage.clearGame(slot);
+  const restore = vi.fn();
+  session.follow(restore);
+  const next = { ...start, elapsedMs: 0 };
+  await storage.open(slot, 'sudoku', true).persist(next, 'new');
+  session.follow(restore);
+  session.correctClock(60000);
+  await session.persist(win, 'edit');
+  await session.persist(win, 'leave');
+  expect(restore).not.toHaveBeenCalled();
+  expect(storage.loadGame(slot)).toEqual(next);
+  expect(storage.getStats('sudoku', 'daily').solved).toBe(0);
+});
