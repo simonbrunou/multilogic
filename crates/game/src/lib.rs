@@ -1,5 +1,6 @@
 //! Deterministic game rules. Call the typed API directly or use the same
 //! JSON protocol in native replay, WebAssembly and browser tests.
+pub mod grecolatin;
 mod model;
 mod rng;
 pub mod techniques;
@@ -17,6 +18,14 @@ pub fn generate(puzzle: Puzzle, difficulty: Band, seed: &str) -> Result<Board, S
     match puzzle {
         Puzzle::Yakuso => yakuso::generate(rng, difficulty)?.board(","),
         Puzzle::Tectonic => tectonic::generate(rng, difficulty)?.board(","),
+        Puzzle::Grecolatin => {
+            let g = grecolatin::generate(rng, difficulty, 5)?;
+            Ok(Board {
+                instance: encode(g.instance)?,
+                solution: String::new(),
+                achieved_difficulty: g.difficulty,
+            })
+        }
     }
 }
 
@@ -45,6 +54,12 @@ enum Request {
     TectonicPosition(tectonic::Instance),
     TectonicStep(tectonic::Instance, techniques::Position, usize),
     TectonicTrace(tectonic::Instance),
+    GrecoSquare(usize, Rng),
+    GrecoCandidates(grecolatin::Instance),
+    GrecoResidual(grecolatin::Instance),
+    GrecoHint(grecolatin::Instance, Vec<i16>),
+    GrecoValidate(usize, Vec<u8>),
+    GrecoMerge(grecolatin::Instance, Vec<i16>),
 }
 
 fn encode(value: impl Serialize) -> Result<String, String> {
@@ -59,6 +74,10 @@ pub fn dispatch(json: &[u8]) -> Result<String, String> {
         Request::Draw(mut rng) => encode((rng.word(), rng)),
         Request::Shuffle(mut rng, n) => encode((rng.order(n), rng)),
         Request::Build(puzzle, mut rng, band, single, size) => match puzzle {
+            Puzzle::Grecolatin => encode((
+                grecolatin::generate(&mut rng, band, size.map_or(5, |s| s.0)),
+                rng,
+            )),
             Puzzle::Tectonic => {
                 let game = if single {
                     tectonic::candidate(&mut rng, band, size.unwrap_or((5, 5)))
@@ -96,5 +115,11 @@ pub fn dispatch(json: &[u8]) -> Result<String, String> {
             encode((changed, position))
         }
         Request::TectonicTrace(p) => encode(tectonic::Layout::new(&p).trace(&p.givens)),
+        Request::GrecoSquare(n, mut rng) => encode((grecolatin::square(n, &mut rng), rng)),
+        Request::GrecoCandidates(p) => encode(p.candidates()),
+        Request::GrecoResidual(p) => encode(p.residual()),
+        Request::GrecoHint(p, cells) => encode(p.merge(&cells).suggest()),
+        Request::GrecoValidate(n, cells) => encode(grecolatin::validate_grid(n, &cells)),
+        Request::GrecoMerge(p, cells) => encode(p.merge(&cells).cells()),
     }
 }

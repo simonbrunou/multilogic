@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 pub enum Puzzle {
     Yakuso,
     Tectonic,
+    Grecolatin,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -13,6 +14,7 @@ pub enum Puzzle {
 pub enum Instance {
     Yakuso(crate::yakuso::Instance),
     Tectonic(crate::tectonic::Instance),
+    Grecolatin(crate::grecolatin::Instance),
 }
 
 #[derive(Deserialize)]
@@ -26,6 +28,7 @@ impl Instance {
         match self {
             Self::Yakuso(p) => p.solve(limit),
             Self::Tectonic(p) => p.solve(limit),
+            Self::Grecolatin(p) => p.solve(limit),
         }
     }
 
@@ -33,6 +36,7 @@ impl Instance {
         match self {
             Self::Yakuso(p) => p.hint(cells),
             Self::Tectonic(p) => p.hint(cells),
+            Self::Grecolatin(p) => p.hint(cells),
         }
     }
 
@@ -40,6 +44,7 @@ impl Instance {
         match self {
             Self::Yakuso(p) => p.rate(),
             Self::Tectonic(p) => p.rate(),
+            Self::Grecolatin(p) => p.rate(),
         }
     }
 
@@ -47,6 +52,17 @@ impl Instance {
         let i = edit.index as usize;
         let v = edit.value;
         match self {
+            Self::Grecolatin(p) => {
+                if i >= p.n * p.n {
+                    Some("index out of range".into())
+                } else if p.digit_clues[i].is_some() && p.letter_clues[i].is_some() {
+                    Some("cell is fully given".into())
+                } else if v < 0 || v as usize > p.n * p.n {
+                    Some("invalid pair".into())
+                } else {
+                    None
+                }
+            }
             Self::Tectonic(p) => {
                 let Some(&region) = p.regions.get(i) else {
                     return Some("index out of range".into());
@@ -142,21 +158,21 @@ impl Band {
 }
 
 #[derive(Serialize, Debug)]
-pub struct Generated<I> {
+pub struct Generated<I, S = Vec<u8>> {
     pub instance: I,
-    pub solution: Vec<u8>,
+    pub solution: S,
     pub difficulty: Band,
 }
 
 /// A strictly closer candidate wins. Keep the first in a tie because its
 /// serialized board is part of the daily link contract.
-pub fn closest<I>(
+pub fn closest<I, S>(
     rng: &mut Rng,
     target: Band,
     attempts: usize,
-    generate: fn(&mut Rng, Band) -> Result<Generated<I>, String>,
-) -> Result<Generated<I>, String> {
-    let mut best: Option<Generated<I>> = None;
+    generate: impl Fn(&mut Rng, Band) -> Result<Generated<I, S>, String>,
+) -> Result<Generated<I, S>, String> {
+    let mut best: Option<Generated<I, S>> = None;
     for _ in 0..attempts {
         let Ok(next) = generate(rng, target) else {
             continue;

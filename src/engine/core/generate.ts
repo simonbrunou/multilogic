@@ -17,14 +17,14 @@ function build<T>(type: PuzzleType, prng: PRNG, band: Difficulty, single: boolea
   return result.Ok;
 }
 
-export function candidate<I>(type: PuzzleType, prng: PRNG, band: Difficulty, size?: [number, number]): Generated<I> {
+export function candidate<I, S = number[]>(type: PuzzleType, prng: PRNG, band: Difficulty, size?: [number, number]): Generated<I, S> {
   return build(type, prng, band, true, size);
 }
 
 interface State { cells: number[] }
 interface Move { index: number; value: number }
 
-function puzzle<I, S>(type: PuzzleType) {
+export function puzzle<I, S>(type: PuzzleType) {
   return {
     type,
     async generate({ prng, difficulty, signal }: GenArgs): Promise<GenResult<I, S>> {
