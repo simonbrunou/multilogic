@@ -12,6 +12,7 @@ static/puzzles.bundle.json
 /playwright-report/
 /e2e/.cache/
 /coverage/
+/target/
 .fallow/
 .claude/worktrees/
 

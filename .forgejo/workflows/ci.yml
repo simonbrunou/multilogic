@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: bun.lock is the only lockfile
+      - name: bun.lock is the only JavaScript lockfile
         # Renovate moves package.json to its npm manager, and stops updating bun.lock, once a
         # package-lock.json, npm-shrinkwrap.json, yarn.lock or pnpm-lock.yaml exists (#89).
         # .npmrc stops npm from writing one, not yarn or pnpm. `**/` also matches the root.
@@ -26,7 +26,7 @@ jobs:
           stray=$(git ls-files -- ':(glob)**/package-lock.json' ':(glob)**/npm-shrinkwrap.json' \
             ':(glob)**/yarn.lock' ':(glob)**/pnpm-lock.yaml')
           if [ -n "$stray" ]; then
-            echo "bun.lock must be the only lockfile (#89). Remove: $stray" >&2
+            echo "bun.lock must be the only JavaScript lockfile (#89). Remove: $stray" >&2
             exit 1
           fi
       # .nvmrc is the Node pin: a Railpack build reads it, the Dockerfile's node tag repeats it
@@ -38,6 +38,10 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - run: bun install --frozen-lockfile
       - run: bun run prepare # svelte-kit sync — generates $lib aliases + tsconfig
+      - name: Check native game and export Wasm
+        run: |
+          docker buildx build --target native --output=type=cacheonly --progress=plain .
+          docker buildx build --target wasm --output=type=local,dest=. --progress=plain .
       - name: Type-check (svelte-check)
         run: bun run check
       - name: Lint
@@ -58,6 +62,8 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - run: bun install --frozen-lockfile
       - run: bun run prepare
+      - name: Export Wasm for browser checks
+        run: docker buildx build --target wasm --output=type=local,dest=. --progress=plain .
       # #185: security.ubuntu.com once served a 404 for a package its index named, and
       # archive.ubuntu.com once timed out on `apt-get update`, so the apt half gets 3 tries
       # 30 s apart. The browser download stays out of the loop: Playwright already tries it up
@@ -76,3 +82,5 @@ jobs:
         run: bun run test:browser
       - name: E2E (Playwright)
         run: bun run test:e2e
+      - name: Packaged app (Chromium)
+        run: bun run test:release

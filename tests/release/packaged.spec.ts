@@ -58,6 +58,42 @@ test.describe('cold start', () => {
     expect(workers.filter(url => url.includes('generate.worker'))).toHaveLength(5);
   });
 
+  test('answers the first request while Wasm loads and honors cancellation', async ({ page, request }) => {
+    const row = dailies.find(daily => daily.type === 'yakuso')!;
+    const start = page.waitForEvent('worker');
+    await openDaily(page, row);
+    const url = (await start).url();
+    const next = page.waitForResponse(response => response.url().endsWith('.wasm'));
+    const messages = await page.evaluate(async script => {
+      const worker = new Worker(script, { type: 'module' });
+      const request = { kind: 'generate', puzzle: 'yakuso', difficulty: 'medium', seed: 'yakuso|daily|2026-12-20' };
+      const results: { id: number; kind: string; instance: string }[] = [];
+      try {
+        return await new Promise<typeof results>((resolve, reject) => {
+          worker.onmessage = event => {
+            results.push(event.data);
+            if (results.length === 2) resolve(results);
+          };
+          worker.onerror = event => reject(new Error(event.message));
+          worker.postMessage({ ...request, id: 1 });
+          worker.postMessage({ ...request, id: 2 });
+          worker.postMessage({ kind: 'cancel', id: 2 });
+          worker.postMessage({ ...request, id: 3 });
+        });
+      } finally {
+        worker.terminate();
+      }
+    }, url);
+    expect(messages.map(m => m.id).sort()).toEqual([1, 3]);
+    for (const result of messages) expect(result).toMatchObject({ kind: 'result', instance: row.instance });
+    const response = await next;
+    expect(response.status()).toBe(200);
+    expect(response.headers()['content-type']).toMatch(/^application\/wasm/);
+    const bytes = await (await request.get(response.url())).body();
+    expect([...bytes.subarray(0, 4)]).toEqual([0, 97, 115, 109]);
+    expect(WebAssembly.validate(new Uint8Array(bytes))).toBe(true);
+  });
+
   test('selects baked boards when the worker cannot load', async ({ page, context, request }) => {
     const bundle: PuzzleBundle = await (await request.get('/puzzles.bundle.json')).json();
     let blocked = 0;
