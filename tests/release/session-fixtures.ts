@@ -31,3 +31,22 @@ export async function board<T = SavedGame>(page: Page, slot: string): Promise<T>
 export async function wins(page: Page, difficulty: string): Promise<number> {
   return page.evaluate(d => JSON.parse(localStorage.getItem('ml:stats') ?? '{}')['sudoku:' + d]?.solved ?? 0, difficulty);
 }
+
+export async function holdSave(page: Page) {
+  return page.evaluateHandle(() => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const acquired = new Promise<void>(ready => {
+      void navigator.locks.request('ml:save', () => { ready(); return gate; });
+    });
+    return { acquired, release };
+  });
+}
+
+export async function saveOrder(page: Page) {
+  return page.evaluate(async () => {
+    const { held, pending } = await navigator.locks.query();
+    const holder = held?.find(lock => lock.name === 'ml:save')?.clientId;
+    return pending?.filter(lock => lock.name === 'ml:save').map(lock => lock.clientId === holder);
+  });
+}

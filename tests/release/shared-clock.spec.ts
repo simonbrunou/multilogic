@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { board, date, nearlyFinished, oneDigitLeft, original, wins } from './session-fixtures';
+import { board, date, holdSave, nearlyFinished, oneDigitLeft, original, saveOrder, wins } from './session-fixtures';
 import type { SavedGreco } from '../../src/lib/storage';
 
 test.use({ serviceWorkers: 'block' });
@@ -11,17 +11,6 @@ async function resumeDaily(page: Page) {
   await page.clock.setFixedTime(new Date(date + 'T12:00:00Z'));
   await nearlyFinished(page, slot, 'daily', 0);
   await page.goto(url);
-}
-
-async function holdSave(page: Page) {
-  return page.evaluateHandle(() => {
-    let release!: () => void;
-    const gate = new Promise<void>(resolve => { release = resolve; });
-    const acquired = new Promise<void>(ready => {
-      void navigator.locks.request('ml:save', () => { ready(); return gate; });
-    });
-    return { acquired, release };
-  });
 }
 
 async function shareWinningTime(page: Page) {
@@ -295,11 +284,7 @@ test('a queued Greco-Latin win follows the earlier move and leaves both dimensio
   await lock.evaluate(state => state.acquired);
   await page.locator('.sym-btn').first().click();
   await other.locator('.sym-btn').nth(1).click();
-  const order = await page.evaluate(async () => {
-    const { held, pending } = await navigator.locks.query();
-    const holder = held?.find(lock => lock.name === 'ml:save')?.clientId;
-    return pending?.filter(lock => lock.name === 'ml:save').map(lock => lock.clientId === holder);
-  });
+  const order = await saveOrder(page);
   expect(order).toEqual([true, false]);
   await lock.evaluate(state => state.release());
   await other.evaluate(() => navigator.locks.request('ml:save', () => {}));

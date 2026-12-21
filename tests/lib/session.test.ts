@@ -140,6 +140,31 @@ it('waits for queued edits before loading a save from another tab', async () => 
   expect(storage.loadGame(sudoku)).toEqual(updated);
 });
 
+it('waits for a rejected win to return before following the competing move', async () => {
+  const storage = memory();
+  storage.saveGame(sudoku, start);
+  const slot = storage.open(sudoku, 'sudoku', true);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const request = (_key: string, commit: () => void) => {
+    const result = commit();
+    return gate.then(() => result);
+  };
+  vi.stubGlobal('navigator', { locks: { request } });
+  const move = { ...start, notes: [] };
+  storage.saveGame(sudoku, move);
+  const win = slot.persist({ ...start, solved: true, cells: Array.from(start.solution, Number) }, 'edit');
+  const restore = vi.fn();
+  slot.follow(restore);
+  release();
+  expect(await win).toEqual(move);
+  expect(restore).not.toHaveBeenCalled();
+  slot.follow(restore);
+  expect(restore).toHaveBeenCalledExactlyOnceWith(move);
+  expect(storage.loadGame(sudoku)).toEqual(move);
+  expect(storage.getStats('sudoku', 'daily').solved).toBe(0);
+});
+
 it('sends one clock correction without restoring the same move or echoing the time', async () => {
   const storage = memory();
   storage.saveGame(sudoku, start);
