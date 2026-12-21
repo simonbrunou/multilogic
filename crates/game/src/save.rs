@@ -134,7 +134,8 @@ impl Checkpoint {
     }
 }
 
-/// A finished daily for a different date can be pruned. Keep unknown formats.
+/// The browser checks the schema version before passing a daily slot here.
+/// Prune a solved daily only when its date is outside the retained set.
 pub fn stale(slot: &str, keep: &[String], data: &Value) -> bool {
     let Some(rest) = slot.strip_prefix("daily:") else {
         return false;

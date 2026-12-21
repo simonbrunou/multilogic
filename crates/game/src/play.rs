@@ -1,5 +1,5 @@
-//! Synchronous game transitions. The browser keeps an opaque serialized
-//! history between calls. It saves only the current cells and pencil marks.
+//! Synchronous game transitions. The browser carries the undo and redo
+//! history between calls. Saved games omit this history.
 mod conflicts;
 pub mod greco;
 mod history;

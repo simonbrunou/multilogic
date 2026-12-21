@@ -2,8 +2,8 @@
 // (with a baked fallback bundle), so once the shell + assets are cached it works fully offline.
 //
 // Strategy: precache this build's app shell, hashed assets, static files (incl.
-// puzzles.bundle.json), and prerendered pages. Deep links use the same release as the
-// active worker even while a new version waits for acceptance.
+// puzzles.bundle.json), and prerendered pages. Play and daily links use the cached
+// shell of the active worker even while a new version waits for acceptance.
 
 import { version } from '$app/env';
 import { assets, immutable, prerendered } from '$app/manifest';

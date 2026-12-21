@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest';
 import { createPuzzleService, type Transport } from '../../src/lib/puzzle-service';
 import type { WorkerRequest, WorkerResponse } from '../../src/worker/protocol';
 
-it('cancels work on route exit and ignores a late worker result', async () => {
+it('cancels a request on abort and ignores a late worker result', async () => {
   const sent: WorkerRequest[] = [];
   let receive!: (r: WorkerResponse) => void;
   const transport: Transport = {

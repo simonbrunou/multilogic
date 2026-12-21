@@ -5,7 +5,7 @@ import { readDockerfilePins } from '../../scripts/docker-pins';
 const text = readFileSync('Dockerfile', 'utf8');
 const railpack = JSON.parse(readFileSync('railpack.json', 'utf8'));
 
-it('builds the Wasm module from the same pinned Rust image in both recipes', () => {
+it('pins the same Rust build image in the Docker and Railpack recipes', () => {
   const { engine, problems } = readDockerfilePins(text);
   expect(problems).toEqual([]);
   expect(engine?.tag).toMatch(/^rust:\d+\.\d+\.\d+-slim-bookworm@sha256:[a-f0-9]{64}$/);

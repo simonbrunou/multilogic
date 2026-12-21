@@ -47,8 +47,8 @@ async function fileAt(p) {
   return null;
 }
 
-// Prefer precompressed files for the encodings browsers offer at full quality.
-// An earlier build used in a rollback might have only the original file.
+// Prefer precompressed files for a bare br or gzip offer.
+// An earlier build used in a rollback may have only the original file.
 async function representation(file, accept = '') {
   const encodings = accept.toLowerCase().split(',').map(token => token.trim());
   for (const [encoding, suffix] of [['br', '.br'], ['gzip', '.gz']]) {
