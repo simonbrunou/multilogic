@@ -48,6 +48,23 @@ for (const type of ['sudoku', 'tectonic', 'kakuro', 'yakuso', 'grecolatin']) {
   }
 }
 
+test('Sudoku buttons stay inside the board at narrow and wide widths', async ({ page }) => {
+  await page.goto('/daily/sudoku#sudoku:2026-12-20');
+  const grid = page.getByRole('grid');
+  await expect(grid.getByRole('button')).toHaveCount(81);
+  for (const width of [320, 1024]) {
+    await page.setViewportSize({ width, height: 800 });
+    const overflow = await grid.evaluate(board => {
+      const { right, bottom } = board.getBoundingClientRect();
+      return Math.max(...Array.from(board.querySelectorAll('button'), cell => {
+        const bounds = cell.getBoundingClientRect();
+        return Math.max(bounds.right - right, bounds.bottom - bottom);
+      }));
+    });
+    expect(overflow).toBeLessThanOrEqual(0);
+  }
+});
+
 test('a full set of French pencil marks fits a narrow Sudoku cell', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await page.addInitScript(() => localStorage.setItem('ml:lang', 'fr'));

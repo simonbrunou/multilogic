@@ -37,8 +37,8 @@
 </div>
 
 <style>
-  .grid { display: grid; grid-template-columns: repeat(9, 1fr); aspect-ratio: 1; width: min(92vw, 480px); border: 2px solid var(--grid-line); gap: 1px; background: var(--grid-line); }
-  .cell { background: var(--surface); color: var(--text); border: none; font-size: clamp(16px, 5vw, 26px); display: flex; align-items: center; justify-content: center; cursor: pointer; aspect-ratio: 1; }
+  .grid { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); aspect-ratio: 1; width: min(92vw, 480px); border: 2px solid var(--grid-line); gap: 1px; background: var(--grid-line); }
+  .cell { min-width: 0; padding: 0; background: var(--surface); color: var(--text); border: none; font-size: clamp(16px, 5vw, 26px); display: flex; align-items: center; justify-content: center; cursor: pointer; aspect-ratio: 1; }
   .cell.given { font-weight: 700; color: var(--accent); }
   .cell.selected { background: var(--selected-bg); }
   .cell.conflict { background: var(--danger-bg); color: var(--danger); box-shadow: inset 0 0 0 2px var(--danger); text-decoration: underline wavy var(--danger); text-underline-offset: 2px; }

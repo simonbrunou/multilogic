@@ -14,7 +14,7 @@ import TectonicGrid from '../components/TectonicGrid.svelte';
 import KakuroGrid from '../components/KakuroGrid.svelte';
 import YakusoGrid from '../components/YakusoGrid.svelte';
 
-interface PlayUiEntry {
+export interface PlayUiEntry {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   Grid: Component<any>;
   makeGame(instance: string, solution: string): PlayableGame;

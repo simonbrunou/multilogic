@@ -154,6 +154,27 @@ test('only player edits require confirmation before changing Yakuso difficulty',
   await expect.poll(async () => (await board(page, 'play:yakuso')).difficulty).toBe('expert');
 });
 
+test('reverse tab stays in the difficulty dialog and Escape restores focus', async ({ page }) => {
+  const slot = 'play:sudoku';
+  await nearlyFinished(page, slot, 'expert');
+  await page.goto('/play/sudoku');
+  const trigger = page.locator('.diffs button').first();
+  await trigger.press('Enter');
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toBeFocused();
+  const actions = dialog.getByRole('button');
+  await page.keyboard.press('Shift+Tab');
+  await expect(actions.last()).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(actions.first()).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(actions.last()).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  expect((await board(page, slot)).difficulty).toBe('expert');
+});
+
 test('a blocked worker constructor uses the bundled board', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(window, 'Worker', { value: class { constructor() { throw new Error('blocked'); } } });

@@ -2,8 +2,7 @@
   import { playSession } from '#lib/play/session.svelte.js';
   import { page } from '$app/state';
   import { GameStore } from '#lib/game.svelte.js';
-  import NumberPad from '#lib/components/NumberPad.svelte';
-  import Toolbar from '#lib/components/Toolbar.svelte';
+  import NumberBoard from '#lib/components/NumberBoard.svelte';
   import TimerView from '#lib/components/TimerView.svelte';
   import SolvedBanner from '#lib/components/SolvedBanner.svelte';
   import type { Difficulty, PuzzleType } from '../../../engine/core/types';
@@ -17,14 +16,7 @@
   const difficulty = $derived(session.difficulty);
   const { newGame } = session;
 
-  const conflicts = $derived.by(() => {
-    void store.tick;
-    return store.game?.conflicts() ?? new Set<number>();
-  });
   const solved = $derived(session.solved);
-  const maxDigit = $derived(store.game?.maxDigit ?? 9);
-
-  const allowZero = $derived(puzzleType === 'yakuso');
 
   // True once the player has entered anything of their own (so switching difficulty would
   // throw away real work). Givens don't count; notes do.
@@ -44,15 +36,12 @@
   // Focus management for the confirm dialog: move focus in when it opens, restore it to the
   // control that triggered it on close, and trap Tab/Escape while it's up (role="alertdialog"
   // promises a modal, so keyboard focus must behave like one).
-  let confirmEl = $state<HTMLElement | null>(null);
   let lastFocused: HTMLElement | null = null;
 
-  $effect(() => {
-    if (confirmDiff && confirmEl) {
-      lastFocused = document.activeElement as HTMLElement | null;
-      confirmEl.focus();
-    }
-  });
+  function focusConfirm(dialog: HTMLElement) {
+    lastFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialog.focus();
+  }
 
   function closeConfirm() {
     confirmDiff = null;
@@ -65,12 +54,12 @@
       closeConfirm();
       return;
     }
-    if (e.key !== 'Tab' || !confirmEl) return;
-    const f = confirmEl.querySelectorAll<HTMLElement>('button');
-    if (f.length === 0) return;
-    const first = f[0];
-    const last = f[f.length - 1];
-    if (e.shiftKey && document.activeElement === first) {
+    const dialog = e.currentTarget;
+    if (e.key !== 'Tab' || !(dialog instanceof HTMLElement)) return;
+    const actions = dialog.querySelectorAll('button');
+    const first = actions[0];
+    const last = actions[actions.length - 1];
+    if (e.shiftKey && (document.activeElement === dialog || document.activeElement === first)) {
       e.preventDefault();
       last.focus();
     } else if (!e.shiftKey && document.activeElement === last) {
@@ -78,23 +67,11 @@
       first.focus();
     }
   }
-
-  function onkey(e: KeyboardEvent) {
-    // While the modal confirm is up, leave the board behind it untouched.
-    if (confirmDiff) return;
-    if (session.loading || session.error || !entry) return;
-    const d = Number(e.key);
-    if (d >= 1 && d <= maxDigit) store.enter(d);
-    else if (e.key === '0' && allowZero) store.enter(0);
-    else if (e.key === 'Backspace' || e.key === 'Delete') store.erase();
-  }
 </script>
 
 <svelte:head>
   <title>{entry ? `${puzzleTypeLabel(puzzleType)} · ${difficultyLabel(difficulty)} — Multilogic` : 'Multilogic'}</title>
 </svelte:head>
-
-<svelte:window onkeydown={onkey} />
 
 <main>
   {#if !entry}
@@ -125,22 +102,12 @@
           onnewgame={() => newGame(difficulty)}
         />
       {/if}
-      <entry.Grid
-        game={store.game}
-        selected={store.selected}
-        tick={store.tick}
-        {conflicts}
+      <NumberBoard
+        {store}
+        {entry}
+        allowZero={puzzleType === 'yakuso'}
         highlightErrors={session.highlightErrors}
-        onselect={(i: number) => (store.selected = i)}
-      />
-      <NumberPad onenter={(n) => store.enter(n)} noteMode={store.noteMode} {maxDigit} {allowZero} />
-      <Toolbar
-        noteMode={store.noteMode}
-        onnote={() => (store.noteMode = !store.noteMode)}
-        onundo={() => store.undo()}
-        onredo={() => store.redo()}
-        onerase={() => store.erase()}
-        onhint={() => store.hint()}
+        paused={confirmDiff !== null}
       />
 
       {#if confirmDiff}
@@ -151,7 +118,7 @@
           aria-labelledby="confirm-title"
           aria-describedby="confirm-body"
           tabindex="-1"
-          bind:this={confirmEl}
+          {@attach focusConfirm}
           onkeydown={onConfirmKeydown}
         >
           <p class="confirm-title" id="confirm-title">{t('play.confirmNewTitle')}</p>
