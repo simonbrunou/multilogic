@@ -57,19 +57,40 @@ interface Write { save: Snapshot; count: boolean }
 // on pagehide, and never apply it again if the browser restores the page.
 async function writeBeforeExit(commit: () => Snapshot | null): Promise<Snapshot | null> {
   let result: Snapshot | null | undefined;
+  let release: (() => void) | undefined;
   function apply() {
     if (result === undefined) result = commit();
     return result;
   }
+  function flush() {
+    apply();
+    release?.();
+  }
+  function locked() {
+    if (result !== undefined || !globalThis.window) return apply();
+    const saved = apply();
+    // In Firefox the next lock holder could read the previous localStorage
+    // value. Let the writer finish this browser task before releasing the lock.
+    return new Promise<Snapshot | null>(resolve => {
+      const { port1, port2 } = new MessageChannel();
+      release = () => {
+        port1.close();
+        port2.close();
+        resolve(saved);
+      };
+      port1.onmessage = release;
+      port2.postMessage(null);
+    });
+  }
   try {
     if (globalThis.navigator?.locks) {
-      globalThis.window?.addEventListener('pagehide', apply, { once: true });
-      return await navigator.locks.request('ml:save', apply);
+      globalThis.window?.addEventListener('pagehide', flush, { once: true });
+      return await navigator.locks.request('ml:save', locked);
     }
   } catch (e) {
     if (!(e instanceof DOMException)) throw e;
   } finally {
-    globalThis.window?.removeEventListener('pagehide', apply);
+    globalThis.window?.removeEventListener('pagehide', flush);
   }
   return apply();
 }
@@ -108,6 +129,7 @@ export function createStorage(backend: StorageLike) {
     const latest = () => call<Snapshot | null>('resume', [loadGame(slot), type, daily]);
     let seen = latest();
     let pending = 0;
+    let pendingTime = 0;
 
     function commit(next: Snapshot, reason: Reason | 'clock', accepted?: Accepted): Snapshot | null {
       const stored = latest();
@@ -121,7 +143,13 @@ export function createStorage(backend: StorageLike) {
     }
 
     function correctClock(elapsedMs: number) {
-      if (pending || !seen || seen.solved || elapsedMs <= seen.elapsedMs) return;
+      if (!seen || seen.solved || elapsedMs <= seen.elapsedMs) return;
+      if (pending) {
+        // A rewind can arrive while a move is waiting for the save lock.
+        // Include the longest displayed time in that move's guarded write.
+        pendingTime = Math.max(pendingTime, elapsedMs);
+        return;
+      }
       // Capture the position now. Rust rejects this write if another move
       // changes the position while it waits for the lock.
       const correction = { ...seen, elapsedMs };
@@ -151,11 +179,22 @@ export function createStorage(backend: StorageLike) {
         if (elapsedMs !== undefined) correctClock(elapsedMs);
       },
       async persist(next: Snapshot, reason: Reason, accepted?: Accepted) {
+        if (reason === 'new') pendingTime = 0;
         pending++;
         try {
-          return await writeBeforeExit(() => commit(next, reason, accepted));
+          return await writeBeforeExit(() => {
+            const save = pendingTime > next.elapsedMs ? { ...next, elapsedMs: pendingTime } : next;
+            return commit(save, reason, accepted);
+          });
         } finally {
           pending--;
+          if (!pending && pendingTime) {
+            // An empty undo leaves the position unchanged. The edit then
+            // writes nothing, so the clock still needs its own checkpoint.
+            const elapsedMs = pendingTime;
+            pendingTime = 0;
+            correctClock(elapsedMs);
+          }
         }
       }
     };

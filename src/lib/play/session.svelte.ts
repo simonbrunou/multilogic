@@ -36,7 +36,7 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
 
   async function showBoard(slot: Slot | undefined, resumed: boolean) {
     if (slot?.saved && slot.saved.instance === board?.instance) {
-      const joining = liveClock(slot.key, slot.saved, () => store.elapsedNow(), resumed);
+      const joining = liveClock(slot.key, slot.saved, store.startedAt, resumed);
       clock = joining;
       if (joining) {
         loading = true;
@@ -62,6 +62,8 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     }
     solved = next.solved;
     if (collision) follow();
+    // A competing edit can turn an attempted win back into an active game.
+    if (solved) leaveClock();
   }
 
   async function persist(reason: 'new' | 'leave' | 'edit') {
@@ -69,7 +71,7 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     const current = ++revision;
     const next = store.snapshot(board, active.link ? 'daily' : difficulty);
     if (clock && reason === 'edit') next.elapsedMs = clock.atEdit(next.elapsedMs);
-    if (next.solved || reason === 'leave') leaveClock();
+    if (reason === 'leave') leaveClock();
     if (!next.solved && reason === 'edit') solved = false;
     let accepted: number | undefined;
     const collision = await active.slot?.persist(next, reason, ms => { accepted = ms; });
@@ -154,6 +156,7 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     window.addEventListener('storage', sync);
     error = false;
     store.onEdit = () => { void persist('edit'); };
+    store.onStart = start => clock?.advance(start);
     store.onRewind = ms => {
       if (!loading && board?.instance === slot?.saved?.instance) slot?.correctClock(ms);
     };
@@ -164,6 +167,7 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
       request?.abort();
       store.stopTimer();
       store.onEdit = undefined;
+      store.onStart = undefined;
       store.onRewind = undefined;
       void persist('leave');
       active = undefined;

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import type { Snapshot } from '../../src/lib/storage';
+import { oneDigitLeft } from './session-fixtures';
 
 const today = '2026-12-21';
 const previous = '2026-12-20';
@@ -22,16 +23,12 @@ for (const type of ['sudoku', 'grecolatin']) {
     const slot = 'daily:' + type + ':' + previous;
     const key = 'ml:game:' + slot;
     const save = structuredClone(saves[slot]);
+    if (type === 'grecolatin') save.data = oneDigitLeft();
     const data: Snapshot = save.data;
     if ('cells' in data) {
       data.cells = Array.from(data.solution, Number);
       data.cells[0] = 0;
       data.notes = [];
-    } else {
-      // One valid construction for the December 20 clues, missing the first digit.
-      data.digits = Array.from('1042323104042314231031042', Number);
-      data.letters = Array.from('3402113402213404021302134', Number);
-      data.digits[0] = -1;
     }
     await page.goto('/');
     await page.evaluate(({ key, save }) => localStorage.setItem(key, JSON.stringify(save)), { key, save });

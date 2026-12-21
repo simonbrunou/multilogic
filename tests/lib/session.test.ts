@@ -183,6 +183,46 @@ it('a delayed clock correction cannot replace a move received while waiting for 
   expect(earlier.saved).toEqual(newest);
 });
 
+it('keeps the largest rewind report with the queued move and out of a replacement game', async () => {
+  const storage = memory();
+  storage.saveGame(sudoku, start);
+  const slot = storage.open(sudoku, 'sudoku', true);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const request = vi.fn((_key: string, commit: () => void) => gate.then(commit));
+  vi.stubGlobal('navigator', { locks: { request } });
+  const accepted = vi.fn();
+  const move = { ...start, notes: [], elapsedMs: 10000 };
+  const queued = slot.persist(move, 'edit', accepted);
+  slot.correctClock(30000);
+  slot.correctClock(20000);
+  expect(storage.loadGame(sudoku)).toEqual(start);
+  release();
+  await queued;
+  expect(accepted).toHaveBeenCalledExactlyOnceWith(30000);
+  expect(storage.loadGame(sudoku)).toEqual({ ...move, elapsedMs: 30000 });
+  expect(request).toHaveBeenCalledOnce();
+  const replacement = { ...start, instance: 'another puzzle', elapsedMs: 0 };
+  await slot.persist(replacement, 'new');
+  expect(storage.loadGame(sudoku)).toEqual(replacement);
+});
+
+it('does not send a pending rewind to a newer position in another tab', async () => {
+  const storage = memory();
+  storage.saveGame(sudoku, start);
+  const slot = storage.open(sudoku, 'sudoku', true);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  vi.stubGlobal('navigator', { locks: { request: (_key: string, commit: () => void) => gate.then(commit) } });
+  const move = slot.persist({ ...start, notes: [] }, 'edit');
+  slot.correctClock(30000);
+  const other = { ...start, hintsUsed: start.hintsUsed + 1 };
+  storage.saveGame(sudoku, other);
+  release();
+  expect(await move).toEqual(other);
+  expect(storage.loadGame(sudoku)).toEqual(other);
+});
+
 it('reports the accepted elapsed time only after storing the edit', async () => {
   const storage = memory();
   storage.saveGame(sudoku, start);
@@ -254,4 +294,29 @@ it('does not reapply a flushed edit when a suspended page regains the lock', asy
   release();
   await queued;
   expect(storage.loadGame(sudoku)?.hintsUsed).toEqual(6);
+});
+
+it('releases the save lock on pagehide even while the writer awaits a posted message', async () => {
+  const storage = memory();
+  storage.saveGame(sudoku, start);
+  const slot = storage.open(sudoku, 'sudoku', true);
+  const page = new EventTarget();
+  const postMessage = vi.fn();
+  const close = vi.fn();
+  vi.stubGlobal('window', page);
+  vi.stubGlobal('MessageChannel', class {
+    port1 = { close };
+    port2 = { close, postMessage };
+  });
+  vi.stubGlobal('navigator', { locks: { request: (_key: string, commit: () => void) => commit() } });
+  const accepted = vi.fn();
+  const move = { ...start, notes: [] };
+  const pending = slot.persist(move, 'edit', accepted);
+  expect(storage.loadGame(sudoku)).toEqual(move);
+  expect(postMessage).toHaveBeenCalledOnce();
+  expect(close).not.toHaveBeenCalled();
+  page.dispatchEvent(new Event('pagehide'));
+  expect(close).toHaveBeenCalledTimes(2);
+  await pending;
+  expect(accepted).toHaveBeenCalledOnce();
 });

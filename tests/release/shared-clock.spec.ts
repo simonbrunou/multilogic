@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { board, date, nearlyFinished, original, wins } from './session-fixtures';
+import { board, date, nearlyFinished, oneDigitLeft, original, wins } from './session-fixtures';
+import type { SavedGreco } from '../../src/lib/storage';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -205,17 +206,161 @@ test('time on the daily list does not count towards a later win', async ({ conte
   expect((await board(page, slot)).elapsedMs).toBe(30000);
 });
 
+async function finishAfterReturn(page: Page, other: Page, prior: '0:00' | '0:30', time = '12:00:45') {
+  await page.locator('header a[href="/daily"]').click();
+  const link = page.locator('a[href="/daily/sudoku"]');
+  await expect(link).toBeVisible();
+  await page.evaluate(() => navigator.locks.request('ml:save', () => {}));
+  await expect(other.getByRole('timer')).toContainText(prior);
+  await other.clock.setFixedTime(new Date(date + 'T' + time + 'Z'));
+  await expect(other.getByRole('timer')).toContainText('0:45');
+  await link.click();
+  await page.locator('[data-cell="0"]').click();
+  await page.keyboard.press(original.solution[0]);
+  await expect(page.locator('.solved .time')).toBeVisible();
+  expect((await board(page, slot)).elapsedMs).toBe(45000);
+  expect(await shareWinningTime(page)).toContain(' · 0:45 · ');
+  expect(await wins(page, 'daily')).toBe(1);
+}
+
+for (const source of ['leaving the board', 'a move in the first tab', 'a move in the second tab']) {
+  test('a returning player keeps the time shared by ' + source, async ({ context, page }) => {
+    await resumeDaily(page);
+    const cell = page.locator('[data-cell="0"]');
+    await cell.click();
+    await page.clock.setFixedTime(new Date(date + 'T12:00:30Z'));
+    await expect(page.getByRole('timer')).toContainText('0:30');
+    const other = await context.newPage();
+    await other.goto(url);
+    const second = other.locator('[data-cell="0"]');
+    await second.click();
+    await expect(other.getByRole('timer')).toContainText('0:00');
+    if (source !== 'leaving the board') {
+      const first = source === 'a move in the first tab';
+      await (first ? page : other).keyboard.press('1');
+      await expect(first ? second : cell).toHaveText('1');
+      await expect(other.getByRole('timer')).toContainText('0:30');
+    }
+    await finishAfterReturn(page, other, '0:30');
+  });
+}
+
+test('a returning player keeps a correction received after both tabs opened', async ({ context, page }) => {
+  await resumeDaily(page);
+  await expect(page.getByRole('grid')).toBeVisible();
+  const other = await context.newPage();
+  await other.goto(url);
+  await expect(other.getByRole('timer')).toContainText('0:00');
+  await page.evaluate(key => {
+    const saved = JSON.parse(localStorage.getItem(key)!);
+    saved.data.elapsedMs = 30000;
+    localStorage.setItem(key, JSON.stringify(saved));
+  }, 'ml:game:' + slot);
+  await expect(other.getByRole('timer')).toContainText('0:30');
+  await finishAfterReturn(page, other, '0:30', '12:00:15');
+});
+
+test('the tab that follows a competing edit after a rejected win keeps timing the board', async ({ context, page }) => {
+  await resumeDaily(page);
+  await page.locator('[data-cell="0"]').click();
+  const other = await context.newPage();
+  await other.goto(url);
+  const cell = other.locator('[data-cell="0"]');
+  await cell.click();
+  const lock = await holdSave(page);
+  await lock.evaluate(state => state.acquired);
+  await page.keyboard.press('1');
+  await other.keyboard.press(original.solution[0]);
+  await lock.evaluate(state => state.release());
+  await expect(cell).toHaveText('1');
+  await expect(other.locator('.solved')).toHaveCount(0);
+  expect(await wins(page, 'daily')).toBe(0);
+  await finishAfterReturn(page, other, '0:00');
+});
+
+test('a queued Greco-Latin win follows the earlier move and leaves both dimensions intact', async ({ context, page }) => {
+  const key = 'daily:grecolatin:' + date;
+  const start = { ...oneDigitLeft(), elapsedMs: 0 };
+  await page.clock.setFixedTime(new Date(date + 'T12:00:00Z'));
+  await page.goto('/');
+  await page.evaluate(({ key, start }) => {
+    localStorage.setItem('ml:game:' + key, JSON.stringify({ version: 3, data: start }));
+  }, { key, start });
+  const other = await context.newPage();
+  for (const tab of [page, other]) {
+    await tab.goto('/daily/grecolatin#grecolatin:' + date);
+    await tab.locator('[data-cell="0"]').click();
+  }
+  const lock = await holdSave(page);
+  await lock.evaluate(state => state.acquired);
+  await page.locator('.sym-btn').first().click();
+  await other.locator('.sym-btn').nth(1).click();
+  const order = await page.evaluate(async () => {
+    const { held, pending } = await navigator.locks.query();
+    const holder = held?.find(lock => lock.name === 'ml:save')?.clientId;
+    return pending?.filter(lock => lock.name === 'ml:save').map(lock => lock.clientId === holder);
+  });
+  expect(order).toEqual([true, false]);
+  await lock.evaluate(state => state.release());
+  await other.evaluate(() => navigator.locks.request('ml:save', () => {}));
+  const saved = await board<SavedGreco>(other, key);
+  expect(saved).toEqual({ ...start, digits: [0, ...start.digits.slice(1)] });
+  await expect(other.locator('[data-cell="0"] .digit-token')).toHaveText('1');
+  await expect(other.locator('.solved')).toHaveCount(0);
+  expect(await other.evaluate(() => localStorage.getItem('ml:stats'))).toBeNull();
+});
+
+for (const action of ['move', 'empty undo']) {
+  test('a clock rewind during a queued ' + action + ' keeps the displayed time', async ({ context, page }) => {
+    const noon = Date.parse(date + 'T12:00:00Z');
+    await page.clock.install({ time: new Date(noon - 10000) });
+    await page.clock.pauseAt(new Date(noon));
+    await nearlyFinished(page, slot, 'daily', 0);
+    await page.goto(url);
+    await page.locator('[data-cell="0"]').click();
+    await page.clock.runFor(10000);
+    await expect(page.getByRole('timer')).toContainText('0:10');
+    const lock = await holdSave(page);
+    await lock.evaluate(state => state.acquired);
+    if (action === 'move') await page.keyboard.press('1');
+    else await page.getByRole('button', { name: 'Undo' }).click();
+    await page.clock.runFor(20000);
+    await expect(page.getByRole('timer')).toContainText('0:30');
+    await page.clock.setSystemTime(new Date(noon + 15000));
+    await page.clock.runFor(500);
+    expect((await board(page, slot)).elapsedMs).toBe(0);
+    await lock.evaluate(state => state.release());
+    await page.evaluate(() => navigator.locks.request('ml:save', () => {}));
+    expect((await board(page, slot)).cells[0]).toBe(action === 'move' ? 1 : 0);
+    await expect.poll(async () => (await board(page, slot)).elapsedMs).toBe(30000);
+    const other = await context.newPage();
+    await other.goto(url);
+    await other.locator('[data-cell="0"]').click();
+    await other.keyboard.press(original.solution[0]);
+    await expect(other.locator('.solved .time')).toContainText('0:30');
+    expect(await wins(page, 'daily')).toBe(1);
+  });
+}
+
 test('a denied lock query still allows a saved move and a clock correction', async ({ context, page }) => {
+  const errors: string[] = [];
+  context.on('weberror', event => errors.push(event.error().message));
   await context.addInitScript(() => {
-    navigator.locks.query = async () => { throw new DOMException('Denied', 'SecurityError'); };
+    if (!navigator.locks) return;
+    navigator.locks.query = async () => {
+      document.body.dataset.denied = 'true';
+      throw new DOMException('Denied', 'SecurityError');
+    };
   });
   await resumeDaily(page);
   await expect(page.getByRole('grid')).toBeVisible();
+  await expect(page.locator('body')).toHaveAttribute('data-denied', 'true');
   await page.clock.setFixedTime(new Date(date + 'T12:00:30Z'));
   await expect(page.getByRole('timer')).toContainText('0:30');
   const other = await context.newPage();
   await other.goto(url);
   await other.locator('[data-cell="0"]').click();
+  await expect(other.locator('body')).toHaveAttribute('data-denied', 'true');
   await other.keyboard.press('1');
   await expect(page.locator('[data-cell="0"]')).toHaveText('1');
   await expect(other.getByRole('timer')).toContainText('0:30');
@@ -223,6 +368,7 @@ test('a denied lock query still allows a saved move and a clock correction', asy
   await other.keyboard.press(original.solution[0]);
   await expect(other.locator('.solved .time')).toContainText('0:30');
   expect(await wins(page, 'daily')).toBe(1);
+  expect(errors).toEqual([]);
 });
 
 test('a clock moving backwards keeps the displayed time for a win in another tab', async ({ context, page }) => {

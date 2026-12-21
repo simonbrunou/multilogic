@@ -3,9 +3,10 @@ export class Clock {
   elapsedMs = $state(0);
   hintsUsed = $state(0);
   onEdit?: () => void;
+  onStart?: (startedAt: number) => void;
   onRewind?: (elapsedMs: number) => void;
+  startedAt = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
-  private startedAt = 0;
 
   // Shared edits can arrive faster than the display refreshes.
   elapsedNow(): number {
@@ -22,6 +23,7 @@ export class Clock {
     this.elapsedMs = elapsedMs;
     this.hintsUsed = hintsUsed;
     this.startedAt = Date.now() - elapsedMs;
+    this.onStart?.(this.startedAt);
     let reported = elapsedMs;
     this.timer = setInterval(() => {
       const current = Date.now() - this.startedAt;

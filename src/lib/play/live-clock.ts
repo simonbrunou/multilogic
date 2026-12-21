@@ -1,11 +1,10 @@
 import type { Snapshot } from '../storage';
 
-// A shared lock lasts for the active page. A joining tab can read the start
-// time even if the earlier tab has not yet handled its first storage event.
-export function liveClock(slot: string, save: Snapshot, elapsed: () => number, resumed: boolean) {
+// A returning tab can win before another page receives a storage event.
+// Keep the earliest active start available for the same unfinished game.
+export function liveClock(slot: string, save: Snapshot, start: number, resumed: boolean) {
   if (save.solved || save.recorded) return;
   const prefix = 'ml:playing:' + JSON.stringify([slot, save.difficulty, save.instance]) + ':';
-  let earlier = Infinity;
   let release: (() => void) | undefined;
 
   function leave() {
@@ -13,28 +12,46 @@ export function liveClock(slot: string, save: Snapshot, elapsed: () => number, r
     release = undefined;
   }
 
-  async function join() {
+  function publish() {
     try {
       const locks = navigator.locks;
-      if (!locks?.query || release) return;
-      const local = Date.now() - elapsed();
-      const untilLeave = new Promise<void>(resolve => { release = resolve; });
-      const peers = resumed ? locks.query() : undefined;
-      void locks.request(prefix + local, { mode: 'shared' }, () => untilLeave).catch(() => {});
-      if (!peers) return;
-      for (const { name } of (await peers).held ?? []) {
-        if (!name?.startsWith(prefix)) continue;
-        const start = Number(name.slice(prefix.length));
-        if (Number.isSafeInteger(start) && start < local) earlier = Math.min(earlier, start);
-      }
+      if (!locks?.query) return;
+      let end!: () => void;
+      const untilLeave = new Promise<void>(resolve => { end = resolve; });
+      void locks.request(prefix + start, { mode: 'shared' }, () => untilLeave).catch(() => {});
+      release?.();
+      release = end;
     } catch { /* Denied locks leave the ordinary save and storage events in use. */ }
+  }
+
+  function advance(since: number) {
+    if (since >= start) return;
+    start = since;
+    if (release) publish();
+  }
+
+  async function join() {
+    if (release) return;
+    publish();
+    if (!resumed || !release) return;
+    try {
+      const held = (await navigator.locks.query()).held ?? [];
+      let earliest = start;
+      for (const { name } of held) {
+        if (!name?.startsWith(prefix)) continue;
+        const since = Number(name.slice(prefix.length));
+        if (Number.isSafeInteger(since)) earliest = Math.min(earliest, since);
+      }
+      advance(earliest);
+    } catch { /* Listing locks can be unavailable even when requests work. */ }
   }
 
   window.addEventListener('pagehide', leave);
   window.addEventListener('pageshow', join);
   return {
     ready: join(),
-    atEdit(ms: number) { return Math.max(ms, Date.now() - earlier); },
+    advance,
+    atEdit(ms: number) { return Math.max(ms, Date.now() - start); },
     close() {
       window.removeEventListener('pagehide', leave);
       window.removeEventListener('pageshow', join);

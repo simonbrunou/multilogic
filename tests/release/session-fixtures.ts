@@ -1,10 +1,18 @@
 import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
-import type { SavedGame } from '../../src/lib/storage';
+import type { SavedGame, SavedGreco } from '../../src/lib/storage';
 
 export const date = '2026-12-20';
 const saves = JSON.parse(readFileSync('tests/compat/saves.json', 'utf8'));
 export const original: SavedGame = saves['daily:sudoku:' + date].data;
+
+// One valid construction for the December 20 clues, missing the first digit.
+export function oneDigitLeft(): SavedGreco {
+  const digits = Array.from('1042323104042314231031042', Number);
+  const letters = Array.from('3402113402213404021302134', Number);
+  digits[0] = -1;
+  return { ...saves['daily:grecolatin:' + date].data, digits, letters };
+}
 
 export async function nearlyFinished(page: Page, slot: string, difficulty: string, elapsedMs = original.elapsedMs) {
   const cells = Array.from(original.solution, Number);
