@@ -1,8 +1,9 @@
-/** The browser owns the clock. A move triggers a save, a clock tick does not. */
+/** The browser owns the clock. Ordinary ticks only refresh the display. */
 export class Clock {
   elapsedMs = $state(0);
   hintsUsed = $state(0);
   onEdit?: () => void;
+  onRewind?: (elapsedMs: number) => void;
   private timer: ReturnType<typeof setInterval> | null = null;
   private startedAt = 0;
 
@@ -21,8 +22,16 @@ export class Clock {
     this.elapsedMs = elapsedMs;
     this.hintsUsed = hintsUsed;
     this.startedAt = Date.now() - elapsedMs;
+    let reported = elapsedMs;
     this.timer = setInterval(() => {
-      this.elapsedMs = this.elapsedNow();
+      const current = Date.now() - this.startedAt;
+      if (current >= this.elapsedMs) this.elapsedMs = current;
+      else if (this.elapsedMs > reported) {
+        // Another tab cannot infer this time from our start after a rewind.
+        // Report it once while the wall clock catches up.
+        reported = this.elapsedMs;
+        this.onRewind?.(reported);
+      }
     }, 250);
   }
 

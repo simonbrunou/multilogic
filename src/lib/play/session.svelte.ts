@@ -8,6 +8,7 @@ import { generateInstance } from '../load-instance';
 import { decodeShare, shareText } from '../share';
 import { browserStorage, type Board, type Snapshot } from '../storage';
 import type { GrecoStore } from './greco.svelte';
+import { liveClock } from './live-clock';
 
 type Route = { type: PuzzleType; hash?: string };
 type Storage = NonNullable<ReturnType<typeof browserStorage>>;
@@ -24,21 +25,55 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
   let active: { type: PuzzleType; slot?: Slot; link?: ReturnType<typeof daily> } | undefined;
   let board: Board | undefined;
   let request: AbortController | undefined;
+  let clock: ReturnType<typeof liveClock>;
 
   let revision = 0;
+
+  function leaveClock() {
+    clock?.close();
+    clock = undefined;
+  }
+
+  async function showBoard(slot: Slot | undefined, resumed: boolean) {
+    if (slot?.saved && slot.saved.instance === board?.instance) {
+      const joining = liveClock(slot.key, slot.saved, () => store.elapsedNow(), resumed);
+      clock = joining;
+      if (joining) {
+        loading = true;
+        await joining.ready;
+        if (clock !== joining) return;
+      }
+    }
+    loading = false;
+    follow();
+  }
+
+  function showEdit(next: Snapshot, accepted: number | undefined, collision?: Snapshot | null) {
+    // When two tabs finish the same game, share the result that counted.
+    if (next.solved && collision?.solved &&
+      next.instance === collision.instance && next.difficulty === collision.difficulty) {
+      store.elapsedMs = collision.elapsedMs;
+      store.hintsUsed = collision.hintsUsed;
+    } else if (accepted !== undefined) {
+      // Rust can accept a longer time while the edit waits for the save lock.
+      // The winning clock has stopped. Update it before showing the banner.
+      if (next.solved) store.elapsedMs = accepted;
+      else store.advanceClock(accepted);
+    }
+    solved = next.solved;
+    if (collision) follow();
+  }
 
   async function persist(reason: 'new' | 'leave' | 'edit') {
     if (!active || !board) return;
     const current = ++revision;
-    const target = active.link ? 'daily' : difficulty;
-    const next = store.snapshot(board, target);
-    if (!next.solved && reason !== 'leave') solved = false;
-    const collision = await active.slot?.persist(next, reason);
-    // Let the save finish before offering to share or start another game.
-    if (revision === current && reason !== 'leave') {
-      solved = next.solved;
-      if (reason === 'edit' && collision) follow();
-    }
+    const next = store.snapshot(board, active.link ? 'daily' : difficulty);
+    if (clock && reason === 'edit') next.elapsedMs = clock.atEdit(next.elapsedMs);
+    if (next.solved || reason === 'leave') leaveClock();
+    if (!next.solved && reason === 'edit') solved = false;
+    let accepted: number | undefined;
+    const collision = await active.slot?.persist(next, reason, ms => { accepted = ms; });
+    if (revision === current && reason === 'edit') showEdit(next, accepted, collision);
     return collision;
   }
 
@@ -64,7 +99,6 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
       if (!active.link) difficulty = save.difficulty as Difficulty;
       board = current;
       solved = save.solved;
-      loading = false;
       return true;
     } catch {
       store.stopTimer();
@@ -78,6 +112,7 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     request?.abort();
     request = new AbortController();
     const { signal } = request;
+    leaveClock();
     store.stopTimer();
     loading = true;
     revision++;
@@ -96,14 +131,12 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
       // Generation can finish after another tab has saved this slot.
       const collision = await persist('new');
       if (signal.aborted) return;
-      if (collision) {
-        const latest = slot?.refresh();
-        if (latest) resume(latest);
-      }
+      const latest = collision && slot?.refresh();
+      await showBoard(slot, !!latest && resume(latest));
     } catch {
-      if (!signal.aborted) error = true;
-    } finally {
-      if (!signal.aborted) loading = false;
+      if (signal.aborted) return;
+      error = true;
+      loading = false;
     }
   }
 
@@ -121,12 +154,17 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     window.addEventListener('storage', sync);
     error = false;
     store.onEdit = () => { void persist('edit'); };
-    if (!slot?.saved || !resume(slot.saved)) void newGame(link ? 'medium' : 'easy');
+    store.onRewind = ms => {
+      if (!loading && board?.instance === slot?.saved?.instance) slot?.correctClock(ms);
+    };
+    if (slot?.saved && resume(slot.saved)) void showBoard(slot, true);
+    else void newGame(link ? 'medium' : 'easy');
     return () => {
       window.removeEventListener('storage', sync);
       request?.abort();
       store.stopTimer();
       store.onEdit = undefined;
+      store.onRewind = undefined;
       void persist('leave');
       active = undefined;
       board = undefined;

@@ -49,6 +49,7 @@ const DEFAULT_SETTINGS: Settings = { highlightErrors: true, autoNotes: false, th
 export type Snapshot = SavedGame | SavedGreco;
 export type Board = { type: PuzzleType; instance: string; solution: string };
 type Reason = 'new' | 'edit' | 'leave';
+type Accepted = (elapsedMs: number) => void;
 interface Write { save: Snapshot; count: boolean }
 
 // Serialize saves across tabs, including updates to their shared statistics.
@@ -108,18 +109,28 @@ export function createStorage(backend: StorageLike) {
     let seen = latest();
     let pending = 0;
 
-    function commit(next: Snapshot, reason: Reason | 'clock'): Snapshot | null {
+    function commit(next: Snapshot, reason: Reason | 'clock', accepted?: Accepted): Snapshot | null {
       const stored = latest();
       const change = call<Write | null>('checkpoint', { seen, stored, next, reason });
       if (!change) return stored;
       if (!saveGame(slot, change.save)) return null;
       seen = change.save;
       if (change.count) recordSolve(type, seen.difficulty, seen.elapsedMs);
+      accepted?.(seen.elapsedMs);
       return null;
+    }
+
+    function correctClock(elapsedMs: number) {
+      if (pending || !seen || seen.solved || elapsedMs <= seen.elapsedMs) return;
+      // Capture the position now. Rust rejects this write if another move
+      // changes the position while it waits for the lock.
+      const correction = { ...seen, elapsedMs };
+      void writeBeforeExit(() => commit(correction, 'clock'));
     }
 
     return {
       key: 'ml:game:' + slot,
+      correctClock,
       get saved() { return seen; },
       refresh() { seen = latest(); return seen; },
       follow(restore: (snapshot: Snapshot) => number | void, advanceClock?: (ms: number) => void) {
@@ -137,16 +148,12 @@ export function createStorage(backend: StorageLike) {
         }
         const elapsedMs = restore(saved);
         seen = saved;
-        // Share the longer time without blocking newer moves while waiting
-        // for the lock. Rust rejects this write if the position has changed.
-        if (elapsedMs !== undefined && elapsedMs > saved.elapsedMs) {
-          void writeBeforeExit(() => commit({ ...saved, elapsedMs }, 'clock'));
-        }
+        if (elapsedMs !== undefined) correctClock(elapsedMs);
       },
-      async persist(next: Snapshot, reason: Reason) {
+      async persist(next: Snapshot, reason: Reason, accepted?: Accepted) {
         pending++;
         try {
-          return await writeBeforeExit(() => commit(next, reason));
+          return await writeBeforeExit(() => commit(next, reason, accepted));
         } finally {
           pending--;
         }

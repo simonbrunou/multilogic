@@ -8,19 +8,28 @@ test('a clock correction keeps time already displayed until a new board starts',
   vi.useFakeTimers();
   const { instance, solution } = saves['daily:sudoku:2026-12-20'].data;
   const store = new GameStore();
+  const rewind = vi.fn();
+  store.onRewind = rewind;
   try {
     store.loadBoard({ type: 'sudoku', instance, solution });
     vi.advanceTimersByTime(2000);
     expect(store.elapsedMs).toBe(2000);
+    expect(rewind).not.toHaveBeenCalled();
     vi.setSystemTime(Date.now() - 1500);
     vi.advanceTimersByTime(250);
     expect(store.elapsedMs).toBe(2000);
     vi.advanceTimersByTime(1500);
     expect(store.elapsedMs).toBe(2250);
+    expect(rewind).toHaveBeenCalledExactlyOnceWith(2000);
     vi.advanceTimersByTime(80);
     expect(store.elapsedNow()).toBe(2330);
     store.loadBoard({ type: 'sudoku', instance, solution });
     expect(store.elapsedMs).toBe(0);
+    vi.advanceTimersByTime(500);
+    vi.setSystemTime(Date.now() - 1000);
+    vi.advanceTimersByTime(250);
+    expect(rewind).toHaveBeenCalledTimes(2);
+    expect(rewind).toHaveBeenLastCalledWith(500);
   } finally {
     store.stopTimer();
     vi.useRealTimers();

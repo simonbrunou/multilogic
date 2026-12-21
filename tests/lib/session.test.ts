@@ -183,6 +183,29 @@ it('a delayed clock correction cannot replace a move received while waiting for 
   expect(earlier.saved).toEqual(newest);
 });
 
+it('reports the accepted elapsed time only after storing the edit', async () => {
+  const storage = memory();
+  storage.saveGame(sudoku, start);
+  const editor = storage.open(sudoku, 'sudoku', true);
+  const other = storage.open(sudoku, 'sudoku', true);
+  const accepted = vi.fn((ms: number) => {
+    expect(storage.loadGame(sudoku)?.elapsedMs).toBe(ms);
+    expect(storage.getStats('sudoku', 'daily').bestMs).toBe(ms);
+  });
+  const won = { ...start, notes: [], cells: Array.from(start.solution, Number), solved: true };
+  await other.persist({ ...start, elapsedMs: 45000 }, 'leave');
+  await editor.persist(won, 'edit', accepted);
+  expect(accepted).toHaveBeenCalledExactlyOnceWith(45000);
+  await other.persist(won, 'edit', accepted);
+  const denied = createStorage({
+    getItem: () => null,
+    setItem() { throw new DOMException('disabled', 'SecurityError'); },
+    removeItem() {}
+  });
+  await denied.open(sudoku, 'sudoku', true).persist(won, 'edit', accepted);
+  expect(accepted).toHaveBeenCalledOnce();
+});
+
 it('denied reads and writes leave the game playable and keep statistics unchanged', async () => {
   const denied = () => { throw new DOMException('disabled', 'SecurityError'); };
   vi.stubGlobal('localStorage', { getItem: denied, setItem: denied, removeItem: denied });
