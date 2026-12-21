@@ -54,7 +54,7 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     // slot remembers that time even if a later edit changes nothing.
     store.resumeTimer();
     const saved = active?.slot?.saved?.elapsedMs ?? 0;
-    store.advanceClock(clock.atEdit(Math.max(saved, store.elapsedNow()), false));
+    store.advanceClock(clock.elapsed(Math.max(saved, store.elapsedNow())));
   }
 
   function showEdit(next: Snapshot, accepted: number | undefined, collision?: Snapshot | null) {
@@ -78,7 +78,11 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     const current = ++revision;
     const next = store.snapshot(board, active.link ? 'daily' : difficulty);
     const playing = clock;
-    if (playing && reason === 'edit') next.elapsedMs = playing.atEdit(next.elapsedMs, next.solved);
+    // A previous finish may be rejected. Time this action independently.
+    // If the earlier win counted, Rust keeps its recorded time.
+    if (playing && (reason === 'edit' || (reason === 'leave' && !next.solved))) {
+      next.elapsedMs = playing.elapsed(next.elapsedMs);
+    }
     if (reason === 'leave') leaveClock();
     if (!next.solved && reason === 'edit') solved = false;
     let accepted: number | undefined;
@@ -177,7 +181,9 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     date = shared?.type === type ? shared.date : today;
     const link = hash === undefined ? undefined : daily(type, date);
     if (link) storage?.pruneDailies([today, date]);
-    const slot = storage?.open(link?.slot ?? 'play:' + type, type, !!link);
+    const slot: Slot | undefined = storage?.open(link?.slot ?? 'play:' + type, type, !!link, save => {
+      if (active?.slot === slot && clock?.observe(save)) store.advanceClock(save.elapsedMs);
+    });
     active = { type, slot, link };
     const sync = (event: StorageEvent) => { if (event.key === slot?.key) follow(); };
     window.addEventListener('storage', sync);

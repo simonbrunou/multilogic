@@ -84,10 +84,15 @@ export function createStorage(backend: StorageLike) {
     write('ml:stats', { ...all, [key]: updated });
   }
 
-  function open(slot: string, type: PuzzleType, daily: boolean) {
+  function open(slot: string, type: PuzzleType, daily: boolean, observe?: (save: Snapshot) => void) {
     const key = 'ml:game:' + slot;
-    const latest = () => call<Snapshot | null>('resume', [loadGame(slot), type, daily]);
-    let seen = latest();
+    const readBoard = () => call<Snapshot | null>('resume', [loadGame(slot), type, daily]);
+    let seen = readBoard();
+    function latest() {
+      const saved = readBoard();
+      if (saved) observe?.(saved);
+      return saved;
+    }
     // Keep an older result from blocking a newer one. If a denied request
     // writes directly, skip earlier edits still waiting for the lock.
     let issued = 0;
@@ -101,6 +106,7 @@ export function createStorage(backend: StorageLike) {
       if (!change) return stored;
       if (!saveGame(slot, change.save)) return null;
       seen = change.save;
+      observe?.(seen);
       if (change.count) recordSolve(type, seen.difficulty, seen.elapsedMs);
       accepted?.(seen.elapsedMs);
       return null;
@@ -130,13 +136,11 @@ export function createStorage(backend: StorageLike) {
         advanceClock?: (ms: number) => void,
         rejected?: RejectedEdit
       ) {
-        // A queued edit still belongs to the board that produced it. Advance
-        // the snapshot only after the last write and a successful restore.
-        if (returned < issued || !seen) return;
-        // A later Undo takes priority. If the read fails or another tab
-        // pruned this daily, the save decision still has the counted win.
+        // Observe the clock during a queued edit but wait for the newest
+        // result before following the position, including a later Undo.
+        // If a daily disappeared, the decision still has the counted win.
         const saved = latest() ?? rejected?.stored;
-        if (!saved) return;
+        if (returned < issued || !seen || !saved) return;
         const update = call<'progress' | 'clock' | 'win' | null>('follow', { seen, saved, rejected: rejected?.attempted });
         if (!update) return;
         // Share the counted result without letting a stale tab edit the win.

@@ -299,26 +299,71 @@ for (const { joinAt, undo } of returns) {
   });
 }
 
+async function startLate(page: Page, other: Page, rewind: boolean) {
+  if (!rewind) {
+    await other.addInitScript(() => {
+      if (!navigator.locks) return;
+      LockManager.prototype.query = async () => {
+        document.body.dataset.denied = 'true';
+        throw new DOMException('Denied', 'SecurityError');
+      };
+    });
+  }
+  await start(page, other, 20);
+  if (!rewind) await expect(other.locator('body')).toHaveAttribute('data-denied', 'true');
+  await other.clock.setFixedTime(at(40));
+  await expect(page.getByRole('timer')).toContainText('0:40');
+  await expect(other.getByRole('timer')).toContainText('0:20');
+}
+
+type WaitingEdit = 'Undo' | 'Redo' | 'restore';
+
+async function delayEdit(page: Page, other: Page, rewind: boolean, waiting: WaitingEdit) {
+  await startLate(page, other, rewind);
+  const first = await holdSave(page);
+  await first.evaluate(state => state.acquired);
+  await page.keyboard.press('1');
+  await other.keyboard.press(original.solution[0]);
+  if (waiting !== 'restore') await page.getByRole('button', { name: 'Undo' }).click();
+  if (waiting === 'Redo') {
+    await other.getByRole('button', { name: 'Undo' }).click();
+    await cell(other).click();
+    await other.keyboard.press('3');
+  }
+  const second = await holdSave(page);
+  await other.getByRole('button', { name: waiting === 'Redo' ? 'Redo' : 'Undo' }).click();
+  await leave(page);
+  const order = {
+    Undo: [true, false, true, true, false, true],
+    Redo: [true, false, true, false, false, true, false, true],
+    restore: [true, false, true, false, true]
+  };
+  expect(await saveOrder(page)).toEqual(order[waiting]);
+  const releaseAt = rewind ? 20 : 40;
+  await page.clock.setFixedTime(at(releaseAt));
+  await first.evaluate(state => state.release());
+  await second.evaluate(state => state.acquired);
+  const digit = waiting === 'Redo' ? 3 : waiting === 'restore' ? 1 : 0;
+  await expect.poll(async () => {
+    const save = await board(other, slot);
+    return [save.cells[0], save.elapsedMs, save.recorded];
+  }).toEqual([digit, 40000, false]);
+  expect(await saveOrder(page)).toEqual([false, true]);
+  await page.clock.setFixedTime(at(releaseAt + 5));
+  async function release() {
+    await second.evaluate(state => state.release());
+    await other.evaluate(() => navigator.locks.request('ml:save', () => {}));
+  }
+  return { releaseAt, digit, release };
+}
+
 for (const rewind of [true, false]) {
   const condition = rewind ? 'a clock rewind' : 'a denied lock query';
   for (const after of [undefined, 'edit', 'redo'] as const) {
     const position = after === 'redo' ? 'a new edit and an empty Redo' : after ? 'a new edit' : 'the original position';
     test('two Undos keep the saved time for ' + position + ' after ' + condition, async ({ context, page }) => {
       const other = await context.newPage();
-      if (!rewind) {
-        await other.addInitScript(() => {
-          if (!navigator.locks) return;
-          LockManager.prototype.query = async () => {
-            document.body.dataset.denied = 'true';
-            throw new DOMException('Denied', 'SecurityError');
-          };
-        });
-      }
-      await start(page, other, 20);
-      if (!rewind) await expect(other.locator('body')).toHaveAttribute('data-denied', 'true');
-      await other.clock.setFixedTime(at(40));
-      await expect(page.getByRole('timer')).toContainText('0:40');
-      await expect(other.getByRole('timer')).toContainText('0:20');
+      await startLate(page, other, rewind);
       const gate = await queueFinish(page, other, 'both', after);
       const releaseAt = rewind ? 20 : 40;
       await other.clock.setFixedTime(at(releaseAt));
@@ -337,4 +382,117 @@ for (const rewind of [true, false]) {
       expect(await wins(other, 'daily')).toBe(1);
     });
   }
+
+  for (const waiting of ['Undo', 'Redo', 'restore'] as const) {
+    test('a queued ' + waiting + ' includes time since reading a longer save after ' + condition, async ({ context, page }) => {
+      const other = await context.newPage();
+      const pending = await delayEdit(page, other, rewind, waiting);
+      const { releaseAt, digit } = pending;
+      await pending.release();
+      await expect(cell(other)).toHaveText(digit ? String(digit) : '');
+      await expect(other.getByRole('timer')).toContainText('0:45');
+      await other.clock.setFixedTime(at(releaseAt + 10));
+      await cell(other).click();
+      await other.keyboard.press(original.solution[0]);
+      await expect(other.locator('.solved .time')).toContainText('0:50');
+      expect(await shareWinningTime(other)).toContain(' · 0:50 · ');
+      await other.reload();
+      await expect(other.locator('.solved .time')).toContainText('0:50');
+      expect((await board(other, slot)).elapsedMs).toBe(50000);
+      const stats = await other.evaluate(() => JSON.parse(localStorage.getItem('ml:stats')!)['sudoku:daily']);
+      expect(stats).toEqual({ solved: 1, totalMs: 50000, bestMs: 50000 });
+    });
+  }
+
+  for (const action of ['win', 'leave']) {
+    const event = action === 'win' ? 'winning' : 'leaving the board';
+    test(event + ' while Undo waits uses the time of that action after ' + condition, async ({ context, page }) => {
+      const other = await context.newPage();
+      const pending = await delayEdit(page, other, rewind, 'Undo');
+      if (action === 'win') {
+        await cell(other).click();
+        await other.keyboard.press(original.solution[0]);
+      } else {
+        await leave(other);
+      }
+      expect(await saveOrder(page)).toEqual([false, true, false]);
+      await page.clock.setFixedTime(at(pending.releaseAt + 10));
+      await pending.release();
+      if (action === 'win') {
+        await expect(other.locator('.solved .time')).toContainText('0:45');
+        expect(await shareWinningTime(other)).toContain(' · 0:45 · ');
+        expect(await wins(other, 'daily')).toBe(1);
+      } else {
+        await other.locator('a[href="/daily/sudoku"]').click();
+        await expect(cell(other)).toHaveText('');
+        await expect(other.getByRole('timer')).toContainText('0:45');
+        expect(await wins(other, 'daily')).toBe(0);
+      }
+      expect((await board(other, slot)).elapsedMs).toBe(45000);
+    });
+  }
+}
+
+test('a clock update received before the first save decision includes the wait for that decision', async ({ context, page }) => {
+  const other = await context.newPage();
+  await startLate(page, other, false);
+  const event = await other.evaluateHandle(key => ({
+    update: new Promise<number>(resolve => {
+      window.addEventListener('storage', e => {
+        if (e.key === key && e.newValue) resolve(JSON.parse(e.newValue).data.elapsedMs);
+      });
+    })
+  }), 'ml:game:' + slot);
+  const first = await holdSave(page);
+  await first.evaluate(state => state.acquired);
+  await page.keyboard.press('1');
+  const second = await holdSave(page);
+  await other.keyboard.press(original.solution[0]);
+  await other.getByRole('button', { name: 'Undo' }).click();
+  await leave(page);
+  expect(await saveOrder(page)).toEqual([true, true, false, false, true]);
+  await first.evaluate(state => state.release());
+  await second.evaluate(state => state.acquired);
+  expect(await event.evaluate(state => state.update)).toBe(40000);
+  await other.clock.setFixedTime(at(45));
+  await second.evaluate(state => state.release());
+  await expect(cell(other)).toHaveText('1');
+  await expect(other.getByRole('timer')).toContainText('0:45');
+  await other.clock.setFixedTime(at(50));
+  await other.keyboard.press(original.solution[0]);
+  await expect(other.locator('.solved .time')).toContainText('0:50');
+  expect((await board(other, slot)).elapsedMs).toBe(50000);
+  expect(await wins(other, 'daily')).toBe(1);
+});
+
+for (const undo of [false, true]) {
+  const action = undo ? 'with a queued Undo' : 'without another edit';
+  test('a saved clock correction keeps counting after a rewind ' + action, async ({ page }) => {
+    await page.clock.setFixedTime(at(0));
+    await nearlyFinished(page, slot, 'daily', 0);
+    await page.goto(url);
+    await cell(page).click();
+    await page.clock.setFixedTime(at(40));
+    await expect(page.getByRole('timer')).toContainText('0:40');
+    const first = await holdSave(page);
+    await first.evaluate(state => state.acquired);
+    await page.keyboard.press('1');
+    const second = await holdSave(page);
+    if (undo) await page.getByRole('button', { name: 'Undo' }).click();
+    expect(await saveOrder(page)).toEqual(undo ? [true, true, true] : [true, true]);
+    await page.clock.setFixedTime(at(20));
+    await first.evaluate(state => state.release());
+    await second.evaluate(state => state.acquired);
+    expect((await board(page, slot)).elapsedMs).toBe(40000);
+    await page.clock.setFixedTime(at(25));
+    await second.evaluate(state => state.release());
+    await page.evaluate(() => navigator.locks.request('ml:save', () => {}));
+    await expect(cell(page)).toHaveText(undo ? '' : '1');
+    await expect(page.getByRole('timer')).toContainText('0:45');
+    await page.clock.setFixedTime(at(30));
+    await page.keyboard.press(original.solution[0]);
+    await expect(page.locator('.solved .time')).toContainText('0:50');
+    expect((await board(page, slot)).elapsedMs).toBe(50000);
+    expect(await wins(page, 'daily')).toBe(1);
+  });
 }

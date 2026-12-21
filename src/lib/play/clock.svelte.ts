@@ -15,7 +15,11 @@ export class Clock {
   }
 
   advanceClock(ms: number): void {
-    if (this.timer !== null && ms > this.elapsedNow()) this.startTimer(ms, this.hintsUsed);
+    // After a rewind the saved time may equal the display but be ahead
+    // of the running timer. Count forward from that value immediately.
+    if (this.timer !== null && ms >= this.elapsedMs && ms > Date.now() - this.startedAt) {
+      this.startTimer(ms, this.hintsUsed);
+    }
   }
 
   resumeTimer(): void {
