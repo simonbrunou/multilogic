@@ -81,6 +81,7 @@ pub enum Update {
     Progress,
     Clock,
     Resume,
+    Adopt,
     Win,
 }
 
@@ -136,6 +137,8 @@ impl Save {
 #[derive(Deserialize)]
 pub struct Follow {
     seen: Option<Save>,
+    #[serde(default)]
+    initial: Option<Save>,
     saved: Save,
     #[serde(default)]
     rejected: Option<Save>,
@@ -149,6 +152,7 @@ impl Follow {
     pub fn decide(&self) -> Option<Update> {
         let Self {
             seen,
+            initial,
             saved,
             rejected,
             returning,
@@ -156,11 +160,11 @@ impl Follow {
         } = self;
         // A clock update alone leaves a pending edit eligible. If the first
         // save failed, the first stored position belongs to another tab.
-        let seen = seen.as_ref();
-        let unchanged = seen.is_some_and(|prior| prior.same_play(saved));
+        let prior = seen.as_ref().or(initial.as_ref());
+        let unchanged = prior.is_some_and(|before| before.same_play(saved));
         let competing = pending.as_ref().filter(|_| !unchanged);
         if let Some(editor) = rejected.as_ref().or(competing) {
-            if !editor.same_board(saved) || seen.is_some_and(|prior| !prior.same_board(saved)) {
+            if !editor.same_board(saved) || prior.is_some_and(|before| !before.same_board(saved)) {
                 return None;
             }
             // Don't reveal a solution to a player who is still working.
@@ -178,8 +182,13 @@ impl Follow {
             if *returning && !saved.recorded && pending.is_none() {
                 return Some(Update::Resume);
             }
+            // If this tab never saved its initial board, a matching Undo
+            // gives the next edit a guard even when the clock is equal.
+            if seen.is_none() && !saved.recorded && pending.is_none() {
+                return Some(prior?.update_from(saved).unwrap_or(Update::Adopt));
+            }
         }
-        seen?.update_from(saved)
+        prior?.update_from(saved)
     }
 }
 
@@ -496,6 +505,7 @@ mod tests {
         finish.solved = true;
         let mut state = Follow {
             seen: Some(game()),
+            initial: None,
             saved: game(),
             rejected: None,
             returning: false,
@@ -522,6 +532,7 @@ mod tests {
         editor.solved = true;
         let mut state = Follow {
             seen: Some(game()),
+            initial: None,
             saved: game(),
             rejected: Some(editor),
             returning: false,
@@ -547,6 +558,7 @@ mod tests {
     fn matching_undos_after_rejection_resume_only_an_uncounted_board() {
         let mut state = Follow {
             seen: Some(game()),
+            initial: None,
             saved: game(),
             rejected: Some(game()),
             returning: true,
@@ -579,6 +591,30 @@ mod tests {
         assert_eq!(decision(&saved), None);
         saved.elapsed_ms += 1000;
         assert_eq!(decision(&saved), Some(Update::Clock));
+    }
+
+    #[test]
+    fn matching_an_initial_board_establishes_a_guard_after_active_undo() {
+        let decide = |saved: &Save| {
+            let comparison: Follow = serde_json::from_value(json!({
+                "seen": null, "initial": game(), "saved": saved, "rejected": game()
+            }))
+            .unwrap();
+            serde_json::to_value(comparison.decide()).unwrap()
+        };
+        let mut saved = game();
+        assert_eq!(decide(&saved), json!("adopt"));
+        saved.elapsed_ms += 1;
+        assert_eq!(decide(&saved), json!("clock"));
+        saved.recorded = true;
+        assert_eq!(decide(&saved), json!("progress"));
+        saved.solved = true;
+        assert_eq!(decide(&saved), json!(null));
+        let mut edit = game();
+        edit.hints_used += 1;
+        assert_eq!(decide(&edit), json!("progress"));
+        edit.instance = "replacement".into();
+        assert_eq!(decide(&edit), json!(null));
     }
 
     #[test]

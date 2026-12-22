@@ -153,7 +153,10 @@ export function createStorage(backend: StorageLike) {
     let pendingTime = 0;
     const pending = new Map<number, () => Snapshot | null>();
     let unwritten: Unwritten | undefined;
-    let rejectedOnHide: ReturnType<typeof retry>;
+    // When the first save fails, keep the initial board and the latest
+    // rejected edit until the editor compares them with the current save.
+    let rejectedStart: { initial: Snapshot; attempted: Snapshot } | undefined;
+    let rejectedOnHide: RejectedEdit | undefined;
     let sharedWin: Snapshot | undefined;
     const scores: { difficulty: string; elapsedMs: number }[] = [];
 
@@ -188,6 +191,7 @@ export function createStorage(backend: StorageLike) {
     }
 
     function accept(change: Write, { accepted, retrying }: Attempt) {
+      rejectedStart = undefined;
       seen = change.save;
       state = 'current';
       hadSave = true;
@@ -218,15 +222,31 @@ export function createStorage(backend: StorageLike) {
       });
     }
 
+    // A queued Redo can run before the editor handles the result of Undo.
+    // Check that Undo against a fresh read before evaluating the newer edit.
+    function checkQueuedUndo(stored: Snapshot | null | undefined) {
+      if (!rejectedStart || seen || !stored) return;
+      const update = comparePosition(stored, undefined, { attempted: rejectedStart.attempted, stored });
+      if (update === 'adopt' || update === 'clock') {
+        seen = stored;
+        rejectedStart = undefined;
+      }
+    }
+
+    function reject(next: Snapshot, stored: Snapshot | null | undefined, retrying?: Unwritten) {
+      const initial = retrying?.initial ?? rejectedStart?.initial;
+      if (stored && initial) rejectedStart = { initial, attempted: next };
+      if (state === 'replacing') state = 'rejected';
+      return stored ?? null;
+    }
+
     function commit(next: Snapshot, reason: Reason | 'clock', attempt: Attempt = {}): Snapshot | null {
       const { accepted, retrying, time } = attempt;
       if (state === 'pruned' || (state !== 'current' && reason !== 'new')) return null;
       const stored = latest();
+      if (reason === 'edit' && !retrying) checkQueuedUndo(stored);
       const change = checkpoint(next, reason, stored, attempt);
-      if (change === null) {
-        if (state === 'replacing') state = 'rejected';
-        return stored ?? null;
-      }
+      if (change === null) return reject(next, stored, retrying);
       if (stored === undefined || (!change.existing && !writeBoard(change.save))) {
         if (reason === 'new' || reason === 'edit') {
           const guard = retrying ?? { before: seen, initial: reason === 'new' && !seen ? next : undefined };
@@ -250,7 +270,7 @@ export function createStorage(backend: StorageLike) {
         time: failed.time,
         accepted: failed.accepted
       });
-      if (collision) return { attempted: pendingPosition(failed), stored: collision, initial: failed.initial };
+      if (collision) return { attempted: pendingPosition(failed), stored: collision };
     }
 
     function flushFailed() {
@@ -275,6 +295,7 @@ export function createStorage(backend: StorageLike) {
       // Replacing a failed edit still needs to retry outstanding scores.
       retry();
       if (reason === 'new') {
+        rejectedStart = undefined;
         unwritten = undefined;
         if (state !== 'pruned' && seen !== null) state = 'replacing';
       }
@@ -305,17 +326,15 @@ export function createStorage(backend: StorageLike) {
       void writeBeforeExit(backend, key, () => commit(correction, 'clock'));
     }
 
-    // Compare Undo with the result on screen. The original position remains
-    // the write guard even if the first save never succeeded.
+    // Rust can accept a matching position without restoring the grid.
+    // A different position still needs the ordinary progress checks.
     function comparePosition(saved: Snapshot, editor?: Snapshot, conflict?: RejectedEdit) {
-      // After a failed first save, seen can still be empty. Use the
-      // initial board for the comparison even after retry cleared unwritten.
-      const departure = conflict === rejectedOnHide ? rejectedOnHide : undefined;
-      return call<'progress' | 'clock' | 'resume' | 'win' | null>('follow', {
-        seen: sharedWin ?? seen ?? unwritten?.initial ?? departure?.initial ?? null,
+      return call<'progress' | 'clock' | 'resume' | 'adopt' | 'win' | null>('follow', {
+        seen: sharedWin ?? seen ?? unwritten?.initial ?? null,
+        initial: conflict ? rejectedStart?.initial : undefined,
         saved,
         rejected: conflict?.attempted,
-        returning: departure !== undefined,
+        returning: conflict !== undefined && conflict === rejectedOnHide,
         pending: editor ?? sharedWin
       });
     }
@@ -337,6 +356,7 @@ export function createStorage(backend: StorageLike) {
       get saved() { return state === 'current' ? seen : null; },
       get pendingWin() { return !!unwritten?.next.solved; },
       refresh() {
+        rejectedStart = undefined;
         unwritten = undefined;
         sharedWin = undefined;
         if (state === 'pruned') return null;
@@ -361,6 +381,7 @@ export function createStorage(backend: StorageLike) {
         if (!saved || state === 'replacing' || state === 'rejected') return localWin;
         const update = comparePosition(saved, editor, conflict);
         rejectedOnHide = undefined;
+        rejectedStart = undefined;
         if (!update) return localWin;
         // Share the counted result without letting a stale tab edit the win.
         if (update === 'win') {
@@ -369,14 +390,11 @@ export function createStorage(backend: StorageLike) {
           sharedWin = saved;
           return saved;
         }
-        if (update === 'clock') {
-          advanceClock?.(saved.elapsedMs);
+        if (update !== 'progress') {
+          // An 'adopt' result only sets the guard for the next edit.
+          if (update === 'clock') advanceClock?.(saved.elapsedMs);
           seen = saved;
-          return localWin;
-        }
-        if (update === 'resume') {
-          seen = saved;
-          if (state === 'current') resume?.();
+          if (update === 'resume' && state === 'current') resume?.();
           return localWin;
         }
         const elapsedMs = restore(saved);

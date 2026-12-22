@@ -166,7 +166,6 @@ for (const retry of ['Undo', 'pagehide', 'pagehide after Undo', 'pagehide after 
 }
 
 async function failFirstSave(page: Page, denyReads: boolean) {
-  await missEvents(page);
   await page.addInitScript(({ key, denyReads }) => {
     if (sessionStorage.getItem('tried')) return;
     sessionStorage.setItem('tried', 'yes');
@@ -192,6 +191,7 @@ for (const failure of ['denied reads', 'full storage']) {
     await page.clock.setFixedTime(at(0));
     const peer = await context.newPage();
     await peer.goto('/');
+    await missEvents(page);
     await failFirstSave(page, failure === 'denied reads');
     await page.clock.setFixedTime(at(10));
     await firstThree(page);
@@ -237,6 +237,93 @@ for (const failure of ['denied reads', 'full storage']) {
     expect(stats).toEqual({ solved: 1, totalMs: 50000, bestMs: 50000 });
   });
 }
+
+for (const scenario of ['equal clocks', 'a longer clock', 'a failed win']) {
+  test('Redo survives both active tabs undoing after a failed first save with ' + scenario, async ({ context, page }) => {
+    await page.clock.setFixedTime(at(0));
+    const other = await context.newPage();
+    const won = scenario === 'a failed win';
+    await failFirstSave(other, !won);
+    await page.goto(url);
+    await expect(page.getByRole('grid')).toBeVisible();
+    await drain(page);
+    const original = await board(page, slot);
+    const undo = other.getByRole('button', { name: 'Undo', exact: true });
+    if (won) {
+      await page.clock.setFixedTime(at(10));
+      await firstThree(other);
+      await enter(other, 29, '2');
+      await drain(other);
+      await expect(other.locator('.solved .time')).toHaveText('Time 0:10');
+      await page.clock.setFixedTime(at(12));
+      await undo.click();
+      await undo.click();
+      await drain(other);
+    }
+    const gate = await holdSave(page);
+    await gate.evaluate(lock => lock.acquired);
+    await other.evaluate(() => { document.body.dataset.retry = 'yes'; });
+    const equal = scenario === 'equal clocks';
+    await page.clock.setFixedTime(at(equal ? 0 : 20));
+    await enter(page, 29, '4');
+    if (won) await undo.click();
+    else await enter(other, 22, '3');
+    await expect(other.locator('[data-cell="22"]')).toHaveText('3');
+    await page.clock.setFixedTime(at(equal ? 0 : 30));
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await undo.click();
+    await expect.poll(() => saveOrder(page)).toEqual([true, false, true, false]);
+    await gate.evaluate(lock => lock.release());
+    await drain(other);
+    await expect(other.locator('[data-cell="22"]')).toHaveText('');
+    expect(await board(other, slot)).toEqual({ ...original, elapsedMs: equal ? 0 : 30000 });
+    expect(await other.evaluate(() => localStorage.getItem('ml:stats'))).toBeNull();
+
+    await other.clock.setFixedTime(at(50));
+    await expect(other.getByRole('timer')).toContainText('0:50');
+    const digits = won ? [[22, 3], [23, 1], [28, 6], [29, 2]] : [[22, 3]];
+    for (const [index, digit] of digits) {
+      await other.getByRole('button', { name: 'Redo', exact: true }).click();
+      await drain(other);
+      await expect(other.locator('[data-cell="' + index + '"]')).toHaveText(String(digit));
+      expect((await board(other, slot)).cells[index]).toBe(digit);
+    }
+    if (won) {
+      await expect(other.locator('.solved .time')).toHaveText('Time 0:50');
+      expect(await shareWinningTime(other)).toContain(' · 0:50 · ');
+    }
+    await other.reload();
+    await expect(other.locator('[data-cell="22"]')).toHaveText('3');
+    if (won) {
+      await expect(other.locator('.solved .time')).toHaveText('Time 0:50');
+      const stats = await other.evaluate(() => JSON.parse(localStorage.getItem('ml:stats')!)['kakuro:daily']);
+      expect(stats).toEqual({ solved: 1, totalMs: 50000, bestMs: 50000 });
+    }
+  });
+}
+
+test('a queued Redo survives both active tabs undoing before the save lock is released', async ({ context, page }) => {
+  await page.clock.setFixedTime(at(0));
+  const other = await context.newPage();
+  await page.goto(url);
+  await expect(page.getByRole('grid')).toBeVisible();
+  await failFirstSave(other, true);
+  const gate = await holdSave(page);
+  await gate.evaluate(lock => lock.acquired);
+  await other.evaluate(() => { document.body.dataset.retry = 'yes'; });
+  await enter(page, 29, '4');
+  await enter(other, 22, '3');
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await other.getByRole('button', { name: 'Undo', exact: true }).click();
+  await other.getByRole('button', { name: 'Redo', exact: true }).click();
+  await expect.poll(() => saveOrder(page)).toEqual([true, false, true, false, false]);
+  await gate.evaluate(lock => lock.release());
+  await drain(other);
+  await expect.poll(async () => (await board(other, slot)).cells[22]).toBe(3);
+  await other.reload();
+  await expect(other.locator('[data-cell="22"]')).toHaveText('3');
+  await expect(other.locator('[data-cell="29"]')).toHaveText('');
+});
 
 for (const removed of [true, false]) {
   const result = removed ? 'keeps a pruned slot empty' : 'saves the unfinished board';

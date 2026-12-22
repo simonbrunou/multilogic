@@ -323,6 +323,83 @@ it.each(['denied read', 'failed write'])(
   }
 );
 
+for (const failure of ['denied read', 'failed win']) {
+  it.each(['same time', 'later clock', 'peer note', 'counted Undo'])(
+    'compares an active Undo with the initial board after a ' + failure + ' with %s', async change => {
+      const { storage, full, unreadable, backend } = setup();
+      storage.clearGame(slot);
+      const local = storage.open(slot, 'sudoku', true);
+      const initial = { ...start, notes: [], cells: Array.from(start.instance, Number), elapsedMs: 0, hintsUsed: 0 };
+      if (failure === 'denied read') unreadable.add(key);
+      else full.add(key);
+      await local.persist(initial, 'new');
+      if (failure === 'failed win') await local.persist(win, 'edit');
+      unreadable.clear();
+      full.clear();
+
+      const peer = { ...initial, cells: [4, ...initial.cells.slice(1)] };
+      const digit = { ...initial, cells: [8, ...initial.cells.slice(1)] };
+      storage.saveGame(slot, peer, 'peer');
+      expect(await local.persist(digit, 'edit')).toEqual(peer);
+      expect(local.pendingWin).toBe(false);
+      const current = {
+        ...initial,
+        recorded: change === 'counted Undo',
+        elapsedMs: change === 'same time' ? 0 : 30000,
+        notes: change === 'peer note' ? start.notes : []
+      };
+      storage.saveGame(slot, current, 'peer');
+      const write = vi.spyOn(backend, 'setItem');
+      const collision = await local.persist(initial, 'edit');
+      expect(collision).toEqual(current);
+      const restore = vi.fn();
+      const resume = vi.fn();
+      local.follow(restore, undefined, { attempted: initial, stored: collision! }, resume);
+      local.follow(restore);
+      if (change === 'peer note' || change === 'counted Undo') {
+        expect(restore).toHaveBeenCalledExactlyOnceWith(current);
+      } else {
+        expect(restore).not.toHaveBeenCalled();
+      }
+      expect(resume).not.toHaveBeenCalled();
+      expect(write).not.toHaveBeenCalled();
+      expect(local.saved).toEqual(current);
+      expect(storage.getStats('sudoku', 'daily').solved).toBe(0);
+      if (change === 'same time' || change === 'later clock') {
+        expect(await local.persist(digit, 'edit')).toBeNull();
+        expect(storage.loadGame(slot)).toEqual({ ...digit, elapsedMs: current.elapsedMs });
+      }
+    }
+  );
+}
+
+it.each(['matching Undo', 'peer note', 'peer win', 'new session'])(
+  'rechecks the save before processing Redo after a %s', async change => {
+    const { storage, unreadable, backend } = setup();
+    unreadable.add(key);
+    const local = storage.open(slot, 'sudoku', true);
+    await local.persist(move, 'new');
+    unreadable.clear();
+    storage.saveGame(slot, start, 'peer');
+    const edit = { ...move, hintsUsed: 3 };
+    expect(await local.persist(edit, 'edit')).toEqual(start);
+    expect(await local.persist(move, 'edit')).toEqual(start);
+    const current = change === 'peer note' ? start : change === 'peer win' ? { ...win, recorded: true } : move;
+    storage.saveGame(slot, current, change === 'new session' ? 'new' : 'peer');
+    const write = vi.spyOn(backend, 'setItem');
+    const collision = await local.persist(edit, 'edit');
+    if (change === 'matching Undo') {
+      expect(collision).toBeNull();
+      expect(write).toHaveBeenCalledOnce();
+      expect(storage.loadGame(slot)).toEqual(edit);
+    } else {
+      expect(write).not.toHaveBeenCalled();
+      expect(storage.loadGame(slot)).toEqual(current);
+    }
+    expect(local.pruned).toBe(change === 'new session');
+  }
+);
+
 it.each([start.elapsedMs, 30000])(
   'leaves the active editor in charge of its timer after a rejected Undo at %i ms', elapsedMs => {
     const { session, storage } = setup();
