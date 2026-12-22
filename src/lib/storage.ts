@@ -240,6 +240,25 @@ export function createStorage(backend: StorageLike) {
       return stored ?? null;
     }
 
+    // A read can fail during Undo or during the queued edit after it.
+    // Keep the initial position for comparison if Undo reached it.
+    // A later read must still match before we can write.
+    function deferredStart(next: Snapshot, reason: 'edit' | 'new', retrying?: Unwritten) {
+      if (retrying?.initial) return retrying.initial;
+      if (seen) return;
+      if (reason === 'new') return next;
+      if (!rejectedStart) return;
+      const { initial, attempted } = rejectedStart;
+      if ([attempted, next].some(edit => call<boolean>('matchesStart', [initial, edit]))) return initial;
+    }
+
+    function keepFirstWin(failed: Unwritten) {
+      if (!failed.next.solved) return false;
+      // A finish based on a rejected move cannot claim a later Undo.
+      if (rejectedStart && !failed.before && !failed.initial) return false;
+      return failed.reason === 'new' || !failed.before?.recorded;
+    }
+
     function commit(next: Snapshot, reason: Reason | 'clock', attempt: Attempt = {}): Snapshot | null {
       const { accepted, retrying, time } = attempt;
       if (state === 'pruned' || (state !== 'current' && reason !== 'new')) return null;
@@ -249,8 +268,8 @@ export function createStorage(backend: StorageLike) {
       if (change === null) return reject(next, stored, retrying);
       if (stored === undefined || (!change.existing && !writeBoard(change.save))) {
         if (reason === 'new' || reason === 'edit') {
-          const guard = retrying ?? { before: seen, initial: reason === 'new' && !seen ? next : undefined };
-          unwritten = { ...guard, next: change.save, reason, time, accepted };
+          const initial = deferredStart(change.save, reason, retrying);
+          unwritten = { before: seen, ...retrying, initial, next: change.save, reason, time, accepted };
         }
         return null;
       }
@@ -287,7 +306,7 @@ export function createStorage(backend: StorageLike) {
         // The latest edit replaces every earlier move except a first win.
         // If only that win fits now, keep just this edit for the next retry.
         unwritten.afterWin = undefined;
-        if (!unwritten.next.solved || (unwritten.reason === 'edit' && unwritten.before?.recorded)) {
+        if (!keepFirstWin(unwritten)) {
           replaced = unwritten;
           unwritten = undefined;
         }

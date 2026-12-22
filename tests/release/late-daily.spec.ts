@@ -325,6 +325,67 @@ test('a queued Redo survives both active tabs undoing before the save lock is re
   await expect(other.locator('[data-cell="29"]')).toHaveText('');
 });
 
+async function denyAnotherRead(page: Page, other: Page, queuedRedo: boolean) {
+  await page.clock.setFixedTime(at(0));
+  await page.goto(url);
+  await expect(page.getByRole('grid')).toBeVisible();
+  await drain(page);
+  await failFirstSave(other, true);
+  await other.evaluate(() => {
+    document.body.dataset.retry = 'yes';
+    delete document.body.dataset.failed;
+  });
+
+  // Release the moves in order. Pause just before the read that will fail.
+  const gate = await holdSave(page);
+  await gate.evaluate(lock => lock.acquired);
+  await page.clock.setFixedTime(at(20));
+  await enter(page, 29, '4');
+  await enter(other, 22, '3');
+  await page.clock.setFixedTime(at(30));
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  const undo = other.getByRole('button', { name: 'Undo', exact: true });
+  if (queuedRedo) await undo.click();
+  const pause = await holdSave(page);
+  if (queuedRedo) await other.getByRole('button', { name: 'Redo', exact: true }).click();
+  else await undo.click();
+  const order = queuedRedo ? [true, false, true, false, true, false] : [true, false, true, true, false];
+  await expect.poll(() => saveOrder(page)).toEqual(order);
+  await gate.evaluate(lock => lock.release());
+  await pause.evaluate(lock => lock.acquired);
+  await expect.poll(async () => (await board(other, slot)).elapsedMs).toBe(30000);
+  await other.evaluate(() => { delete document.body.dataset.retry; });
+  await pause.evaluate(lock => lock.release());
+  await drain(other);
+  await expect(other.locator('body')).toHaveAttribute('data-failed', 'getItem');
+  await expect(other.locator('[data-cell="22"]')).toHaveText(queuedRedo ? '3' : '');
+  expect((await board(page, slot)).cells[22]).toBe(0);
+  await other.evaluate(() => { document.body.dataset.retry = 'yes'; });
+}
+
+for (const action of ['Redo', 'a new digit', 'a digit after queued Redo', 'departure after queued Redo']) {
+  test('the edit survives a second denied read with ' + action, async ({ context, page }) => {
+    const other = await context.newPage();
+    const queued = action.includes('queued');
+    await denyAnotherRead(page, other, queued);
+    await page.clock.setFixedTime(at(50));
+    if (action === 'Redo') await other.getByRole('button', { name: 'Redo', exact: true }).click();
+    else if (action.startsWith('departure')) {
+      await other.evaluate(() => {
+        window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+        window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+      });
+    } else await enter(other, 23, '1');
+    await drain(other);
+    const expected = [queued || action === 'Redo' ? 3 : 0, action.includes('digit') ? 1 : 0];
+    await expect.poll(async () => (await board(page, slot)).cells.slice(22, 24)).toEqual(expected);
+    expect(await page.evaluate(() => localStorage.getItem('ml:stats'))).toBeNull();
+    await other.reload();
+    await expect(other.locator('[data-cell="22"]')).toHaveText(expected[0] ? '3' : '');
+    await expect(other.locator('[data-cell="23"]')).toHaveText(expected[1] ? '1' : '');
+  });
+}
+
 for (const removed of [true, false]) {
   const result = removed ? 'keeps a pruned slot empty' : 'saves the unfinished board';
   test('leaving an unsaved daily while writes are queued ' + result, async ({ context, page }) => {

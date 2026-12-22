@@ -113,6 +113,10 @@ impl Save {
         self.same_position(other) && self.recorded == other.recorded
     }
 
+    pub fn matches_start(&self, edit: &Self) -> bool {
+        !self.solved && !self.recorded && self.same_play(edit)
+    }
+
     /// Only refresh a shared, unfinished board. A timer update alone must
     /// not clear the local undo history.
     pub fn can_follow(&self, latest: &Self) -> bool {
@@ -591,6 +595,30 @@ mod tests {
         assert_eq!(decision(&saved), None);
         saved.elapsed_ms += 1000;
         assert_eq!(decision(&saved), Some(Update::Clock));
+    }
+
+    #[test]
+    fn only_a_return_to_the_uncounted_start_can_guard_a_pending_edit() {
+        let start = game();
+        let same = |initial: &Save, edit: &Save| {
+            let input = json!({"op":"matchesStart", "args":[initial, edit]});
+            crate::dispatch(input.to_string().as_bytes()).unwrap() == "true"
+        };
+        let mut undo = start.clone();
+        undo.elapsed_ms += 1;
+        assert!(same(&start, &undo));
+        undo.hints_used += 1;
+        assert!(!same(&start, &undo));
+        let mut counted = start.clone();
+        counted.recorded = true;
+        assert!(!same(&start, &counted));
+        assert!(!same(&counted, &counted));
+        let mut solved = start.clone();
+        solved.solved = true;
+        assert!(!same(&solved, &solved));
+        let mut other = start.clone();
+        other.instance = "replacement".into();
+        assert!(!same(&start, &other));
     }
 
     #[test]

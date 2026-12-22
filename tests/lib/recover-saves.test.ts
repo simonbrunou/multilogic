@@ -400,6 +400,102 @@ it.each(['matching Undo', 'peer note', 'peer win', 'new session'])(
   }
 );
 
+async function rejectedStart() {
+  const page = new EventTarget();
+  vi.stubGlobal('window', page);
+  const { storage, unreadable, full, backend } = setup();
+  unreadable.add(key);
+  const local = storage.open(slot, 'sudoku', true);
+  await local.persist(move, 'new');
+  unreadable.clear();
+  const digit = { ...move, cells: [8, 1, ...move.cells.slice(2)], elapsedMs: 20000 };
+  storage.saveGame(slot, start, 'peer');
+  expect(await local.persist(digit, 'edit')).toEqual(start);
+  const undo = { ...move, elapsedMs: 30000 };
+  storage.saveGame(slot, undo, 'peer');
+  return { page, storage, local, unreadable, full, backend, digit, undo };
+}
+
+it.each(['Undo callback', 'next input', 'queued Redo', 'pagehide'])(
+  'keeps the initial position through another denied read until %s', async recovery => {
+    const { page, storage, local, unreadable, backend, digit, undo } = await rejectedStart();
+    const write = vi.spyOn(backend, 'setItem');
+    const restore = vi.fn();
+    if (recovery !== 'queued Redo') unreadable.add(key);
+    const conflict = await local.persist(undo, 'edit');
+    expect(conflict).toEqual(recovery === 'queued Redo' ? undo : null);
+    if (recovery === 'Undo callback') unreadable.clear();
+    if (recovery !== 'queued Redo') local.follow(restore);
+    const redo = { ...digit, elapsedMs: 50000 };
+    if (recovery === 'queued Redo' || recovery === 'pagehide') {
+      unreadable.add(key);
+      await local.persist(redo, 'edit');
+      local.follow(restore);
+    }
+    expect(write).not.toHaveBeenCalled();
+    unreadable.clear();
+    if (recovery === 'next input' || recovery === 'Undo callback') await local.persist(redo, 'edit');
+    else page.dispatchEvent(new Event('pagehide'));
+    local.follow(restore);
+    expect(restore).not.toHaveBeenCalled();
+    expect(write).toHaveBeenCalledOnce();
+    expect(storage.loadGame(slot)).toEqual(redo);
+    expect(local.session).toBe('peer');
+    expect(storage.getStats('sudoku', 'daily').solved).toBe(0);
+  }
+);
+
+it.each(['peer note', 'changed hints', 'counted Undo', 'reopened', 'no Undo'])(
+  'rejects a pending continuation after denied reads with %s', async change => {
+    const { page, storage, local, unreadable, backend, digit, undo } = await rejectedStart();
+    unreadable.add(key);
+    const continued = { ...digit, hintsUsed: digit.hintsUsed + 1 };
+    await local.persist(change === 'no Undo' ? continued : undo, 'edit');
+    await local.persist(digit, 'edit');
+    const current = {
+      ...undo,
+      notes: change === 'peer note' ? start.notes : [],
+      hintsUsed: change === 'changed hints' ? 3 : undo.hintsUsed,
+      recorded: change === 'counted Undo'
+    };
+    storage.saveGame(slot, current, change === 'reopened' ? 'new' : 'peer');
+    const write = vi.spyOn(backend, 'setItem');
+    unreadable.clear();
+    page.dispatchEvent(new Event('pagehide'));
+    expect(write).not.toHaveBeenCalled();
+    expect(storage.loadGame(slot)).toEqual(current);
+    expect(local.pruned).toBe(change === 'reopened');
+    expect(storage.getStats('sudoku', 'daily').solved).toBe(0);
+  }
+);
+
+it('drops a finish based on a rejected digit before accepting a new win after Undo', async () => {
+  const { storage, local, unreadable, undo } = await rejectedStart();
+  unreadable.add(key);
+  await local.persist({ ...win, elapsedMs: 25000 }, 'edit');
+  await local.persist(undo, 'edit');
+  unreadable.clear();
+  const fresh = { ...win, elapsedMs: 50000 };
+  await local.persist(fresh, 'edit');
+  expect(storage.loadGame(slot)).toEqual({ ...fresh, recorded: true });
+  expect(storage.getStats('sudoku', 'daily')).toEqual({ solved: 1, totalMs: 50000, bestMs: 50000 });
+});
+
+it('keeps the first eligible finish through a denied read and a failed write after Undo', async () => {
+  const { storage, local, unreadable, full, undo } = await rejectedStart();
+  unreadable.add(key);
+  await local.persist(undo, 'edit');
+  const finish = { ...win, elapsedMs: 50000 };
+  await local.persist(finish, 'edit');
+  unreadable.clear();
+  full.add(key);
+  await local.persist(undo, 'edit');
+  full.clear();
+  await local.persist({ ...win, elapsedMs: 80000 }, 'edit');
+  expect(storage.loadGame(slot)).toEqual({ ...finish, recorded: true });
+  expect(storage.getStats('sudoku', 'daily')).toEqual({ solved: 1, totalMs: 50000, bestMs: 50000 });
+});
+
 it.each([start.elapsedMs, 30000])(
   'leaves the active editor in charge of its timer after a rejected Undo at %i ms', elapsedMs => {
     const { session, storage } = setup();

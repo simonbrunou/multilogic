@@ -101,6 +101,7 @@ impl Build {
 enum Request {
     Resume(serde_json::Value, Puzzle, bool),
     Follow(Box<save::Follow>),
+    MatchesStart(Box<save::Save>, Box<save::Save>),
     Checkpoint(Box<save::Checkpoint>),
     Stale(String, Vec<String>, serde_json::Value),
     Stats(serde_json::Value, Option<u64>),
@@ -175,6 +176,7 @@ pub fn dispatch(json: &[u8]) -> Result<String, String> {
     match request {
         Request::Resume(data, puzzle, daily) => encode(save::Save::resume(data, puzzle, daily)),
         Request::Follow(state) => encode(state.decide()),
+        Request::MatchesStart(start, edit) => encode(start.matches_start(&edit)),
         Request::Checkpoint(checkpoint) => encode(checkpoint.decide()),
         Request::Stale(slot, keep, data) => encode(save::stale(&slot, &keep, &data)),
         Request::Stats(data, ms) => {
