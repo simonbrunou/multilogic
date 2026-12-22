@@ -1,0 +1,7 @@
+--- a/crates/game/src/app.rs
++++ b/crates/game/src/app.rs
+@@ -80,3 +80,3 @@
+     let s = ms / 1_000;
+-    format!("{}:{:02}", s / 60, s % 60)
++    format!("{}:{:02}", s.div_ceil(60), s % 60)
+ }

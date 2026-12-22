@@ -1,0 +1,16 @@
+/* Pencil marks must not widen a grid column when all nine digits are in use. */
+button.cell {
+  position: relative;
+}
+
+.cell .notes {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  font-size: clamp(8px, 2.5vw, 10px);
+  line-height: 1;
+  letter-spacing: 1px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}

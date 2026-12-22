@@ -1,13 +1,12 @@
 import { onMount } from 'svelte';
 import { SvelteDate } from 'svelte/reactivity';
-import { dailySlot, todayISO } from './daily';
-import { createStorage } from './storage';
+import { dailySlot, loadSlot, todayISO } from './game-slots';
 import { PUZZLE_TYPES, type PuzzleType } from '../engine/core/types';
 
 function solvedToday(date: string): PuzzleType[] {
   try {
-    const storage = createStorage(localStorage);
-    return PUZZLE_TYPES.filter((id) => storage.loadGame(dailySlot(id, date))?.solved);
+    const backend = localStorage;
+    return PUZZLE_TYPES.filter(id => loadSlot<{ solved: boolean }>(backend, dailySlot(id, date))?.solved);
   } catch {
     // Browsers can deny access to local storage.
     return [];

@@ -14,6 +14,6 @@ No grid has `role="row"` wrappers today: cells sit directly under `role="grid"`.
 
 ## Safari / WebKit
 
-No check here runs WebKit. CI (`.forgejo/workflows/ci.yml`) installs Chromium only, and runs both the vitest `browser` project (`vitest.config.ts`) and the Playwright e2e suite (`playwright.config.ts` declares no projects, so Chromium) on it. Locally, Playwright treats the Arch-based dev host as an unknown distro: it downloads a fallback Ubuntu 24.04 WebKit build that needs `libicu74` (the host ships a newer ICU), and `--with-deps` only knows apt, so WebKit won't run.
+CI runs the Chromium component and end-to-end suites. For a WebKit check use a host or container with the matching Playwright browser and system libraries. With the app [built for release](release.md), run `bun run test:release --browser=webkit`. Report the actual engine and viewport. WebKit on Linux leaves Safari on a device untested.
 
-Write Safari-safe CSS up front, as in `YakusoGrid.svelte`: `repeat(n, minmax(0, 1fr))` columns and `min-width: 0; padding: 0` on cells, because WebKit won't shrink `aspect-ratio` buttons below min-content. The other four grids still use `repeat(n, 1fr)`, so copy Yakuso, not them. Report a Safari-only fix as verified in Chromium only, and ask the user to confirm on a device.
+For new grids follow `YakusoGrid.svelte`. Use `repeat(n, minmax(0, 1fr))` columns, `min-width: 0` and zero cell padding. Test a narrow viewport with the longest content, including pencil marks. Keep button dimensions stable and check the accessible name in each language.

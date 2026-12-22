@@ -1,56 +1,14 @@
 ---
 name: new-puzzle-type
-description: Scaffold a new puzzle type end-to-end in multilogic — engine module, registry wiring, play UI, routes, i18n, and the mirrored test tree. Use when the user asks to add a new puzzle (e.g. "add a nonogram/futoshiki puzzle type"), create a puzzle variant, or wire a new puzzle into the engine and UI.
+description: Add a new puzzle type or variant to Multilogic. Use when adding rules, a generator and a playable grid together.
 ---
 
-# Add a puzzle type to multilogic
+# Add a puzzle type
 
-Reference types: `sudoku`, `tectonic`, `kakuro`, `grecolatin`, `yakuso`. `sudoku`
-(deduction) and `grecolatin` (construction) are the cleanest templates. Mirror an
-existing type of the same `kind`. **All engine code must obey purity** — no
-DOM/globals/`Math.random`; randomness via the injected `PRNG` (a hook blocks violations).
+Read the [player contracts](../../../docs/agents/domain.md) and [browser boundary](../../../docs/adr/0002-rust-game.md). Choose a deduction with one solution or a construction that accepts any valid finish. Follow Sudoku for a deduction or Greco-Latin for a construction.
 
-## 0 — classify
-- **Deduction** (unique solution, rateable, hintable): implement `DeductionPuzzle`
-  (`solveComplete`, `rate`). Mirror `sudoku`.
-- **Construction** (build-to-satisfy, no single solution): implement `ConstructionPuzzle`
-  (`validate`). Mirror `grecolatin`. See `src/engine/core/types.ts`.
-
-## 1 — engine module `src/engine/puzzles/<type>/`
-Mirror an existing dir (`types.ts`, `rules.ts`, `solver.ts`, `generator.ts`, `rater.ts`,
-`hint.ts`, `index.ts`). `index.ts` exports one `PuzzleModule` (`type`, `kind`, `generate`,
-serialize/deserialize, `validateMove`, `render`, optional `getHint`, plus `solveComplete`+`rate`
-OR `validate`). `generate(args)` draws all randomness from `args.prng` and honors `args.signal`.
-Must compile under `tsconfig.engine.json` and pass the engine ESLint block.
-
-## 2 — engine registry
-- `src/engine/core/types.ts`: add `'<type>'` to the `PuzzleType` union.
-- `src/engine/puzzles/registry.ts`: import + add to `MODULES`.
-
-## 3 — play UI
-- `src/lib/components/<Type>Grid.svelte` (Svelte 5 runes; mirror an existing Grid).
-- `src/lib/play/<type>-game.ts` implementing `PlayableGame` (mirror `tectonic-game.ts`);
-  deduction types on a 1–9 grid can reuse `SudokuGame` from `src/lib/game-core.ts`.
-- `src/lib/play/registry.ts`: add a `PLAY_UI['<type>']` entry (`Grid`, `makeGame`,
-  `hintProvider` via `makeHintProvider`, `maxDigit`).
-
-## 4 — routes
-`play/[type]` and `daily/[type]` resolve dynamically — usually no new route needed. Add the
-type to the explicit lists in `src/routes/+page.svelte`, `daily/+page.svelte`, `stats/+page.svelte`.
-
-## 5 — i18n
-Add the type's strings to `src/lib/i18n/messages.ts` for every locale (match existing keys).
-
-## 6 — pregen / baked bundle
-The type is picked up by `scripts/pregen.ts` via `MODULES`. Bump `ENGINE_VERSION` and run
-`bun run pregen` so it appears in `static/puzzles.bundle.json` (which you must NOT hand-edit).
-
-## 7 — tests (mirror `tests/engine/puzzles/<sibling>/`)
-`generator.test.ts`, `solver.test.ts` (deduction), `rater.test.ts`, `hint.test.ts`,
-`module.test.ts`; add the type to `tests/engine/puzzles/registry.test.ts`. Include a
-**seed-reproducibility** test (same seed → identical serialized instance) and, where
-solver-backed, a uniqueness assertion. Prefer fast-check property tests like the existing suites.
-
-## Verify
-`bun run check:engine && bun run lint && bun run test && bun run pregen`. Then run the
-`determinism-reviewer` agent on the new generator.
+1. Add the rules, solver or validator, generator, rating and hints in `crates/game/src/`. Feed every draw through `Rng`. Extend `Puzzle`, `Instance`, generation and dispatch. Test the same seed twice and check uniqueness or a completed construction in Rust.
+2. Add the type to `PUZZLE_TYPES` and `MODULES` under `src/engine/`. Use the existing TypeScript adapters to expose the Rust game. Compare serialized instances, solutions, bands and hints in native and Wasm tests.
+3. Extend the play transitions and save checks in Rust. Bind a numeric grid in `src/lib/play/registry.ts` with `Grid` and `makeGame`. For a different input model check both free play and daily routes. Follow the [grid conventions](../../../docs/agents/conventions.md). Include the home illustration, both locales, keyboard behavior and stats.
+4. Check [board identity](../../../docs/adr/0001-board-identity.md) and decide how to version the bundle. Generate the bundle with `bun run wasm && bun run pregen`. Compare the old boards before updating fixtures. Add a new live replay and a forced fallback check.
+5. Run `bun run check:all`. Request a determinism review and complete [release verification](../../../docs/agents/release.md).

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatTime } from '#lib/share.js';
   import { t } from '#lib/i18n/index.js';
 
   let {
@@ -9,14 +10,11 @@
   }: {
     timeMs: number;
     hints?: number | null;
-    onnewgame?: (() => void) | null;
+    onnewgame?: ((event: MouseEvent) => void) | null;
     onshare?: (() => void | Promise<void>) | null;
   } = $props();
 
-  const time = $derived.by(() => {
-    const s = Math.floor(timeMs / 1000);
-    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-  });
+  const time = $derived(formatTime(timeMs));
 
   let copied = $state(false);
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;

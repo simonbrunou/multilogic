@@ -1,3 +1,19 @@
+FROM rust:1.99.0-slim-bookworm@sha256:2c3a22f0a5533ea2dd5a16627bc841228151faa2d4de2644ac9987e4a2f1f2fa AS engine
+WORKDIR /app
+RUN rustup target add wasm32-unknown-unknown
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+COPY scripts/wasm.sh ./scripts/
+RUN sh scripts/wasm.sh
+
+FROM scratch AS wasm
+COPY --from=engine /app/target/game.wasm /target/game.wasm
+
+FROM engine AS native
+RUN rustup component add clippy rustfmt
+COPY tests/compat ./tests/compat
+RUN cargo fmt --all --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
+
 # The production image once Coolify's build pack is `dockerfile` (README.md, "Deploy"). The two
 # oven/bun tags name the Bun in package.json's packageManager, and the node tag names the major
 # in .nvmrc. tests/scripts/docker-pins.test.ts and tests/node-pins.test.ts fail CI when they
@@ -11,6 +27,7 @@ WORKDIR /app
 COPY package.json bun.lock .npmrc ./
 RUN bun install --frozen-lockfile
 COPY . .
+COPY --from=engine /app/target/game.wasm ./target/game.wasm
 RUN bun run pregen && bun run build
 
 FROM oven/bun:1.4.5-slim

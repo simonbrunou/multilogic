@@ -1,0 +1,7 @@
+--- a/crates/game/src/save.rs
++++ b/crates/game/src/save.rs
+@@ -18,3 +18,3 @@
+         self.total_ms = self.total_ms.saturating_add(ms);
+-        self.best_ms = Some(self.best_ms.map_or(ms, |best| best.min(ms)));
++        self.best_ms = Some(self.best_ms.map_or(ms, |best| best.max(ms)));
+     }

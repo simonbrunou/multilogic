@@ -11,7 +11,7 @@
 //   3. No line contains `<<`, so no heredoc body reads as an instruction.
 //   4. No comment line has the form of a parser directive (`# name=value`), and no line starts
 //      with `//`, which BuildKit also reads as one (`//syntax=<image>`).
-//   5. Each non-comment line whose first word is FROM, in any case, is exactly
+//   5. After an optional fixed Rust build prefix, each FROM is exactly
 //      `FROM oven/bun:<x.y.z> AS <name>`, `FROM node:<major>-slim AS <name>` or
 //      `FROM oven/bun:<x.y.z>-slim`. The file holds exactly one of each, in that order, and the
 //      two names differ.
@@ -20,13 +20,33 @@
 //      `ARG APT_REFRESH=<yyyy-mm-dd>`). The bun stage and the lines before it hold none.
 //   7. package.json's `packageManager` is a string `bun@<x.y.z>` and nothing else.
 //   8. Both oven/bun tags name the `packageManager` version.
-// Add a test to tests/scripts/docker-pins.test.ts for each form this reader learns to accept or
-// reject.
+// Cover new forms in tests/scripts/docker-pins.test.ts or engine-build.test.ts.
 
 type BunPins = { version: string } | { problems: string[] };
 type Stage = { line: number; tag: string; name?: string };
 type StageKey = 'bun' | 'build' | 'runtime';
-type DockerfilePins = Partial<Record<StageKey, Stage>> & { problems: string[] };
+type DockerfilePins = Partial<Record<StageKey | 'engine', Stage>> & { problems: string[] };
+
+// Keep the legacy three-stage input readable. The production recipe adds
+// one complete prefix and consumes its artifact only in the Node stage.
+const RUST_BASE = /^FROM (rust:\d+\.\d+\.\d+-slim-bookworm@sha256:[a-f0-9]{64}) AS engine$/;
+const RUST_LINES = [
+  'WORKDIR /app',
+  'RUN rustup target add wasm32-unknown-unknown',
+  'COPY Cargo.toml Cargo.lock ./',
+  'COPY crates ./crates',
+  'COPY scripts/wasm.sh ./scripts/',
+  'RUN sh scripts/wasm.sh',
+  '',
+  'FROM scratch AS wasm',
+  'COPY --from=engine /app/target/game.wasm /target/game.wasm',
+  '',
+  'FROM engine AS native',
+  'RUN rustup component add clippy rustfmt',
+  'COPY tests/compat ./tests/compat',
+  'RUN cargo fmt --all --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked'
+];
+const COPY_WASM = 'COPY --from=engine /app/target/game.wasm ./target/game.wasm';
 
 const VERSION = '[0-9]+\\.[0-9]+\\.[0-9]+';
 const NAME = '[a-z][a-z0-9_.-]*';
@@ -94,6 +114,9 @@ function readFrom(text: string, index: number, found: DockerfilePins): void {
     return;
   }
   const [, tag, name] = text.match(pattern)!;
+  if (found.engine && ['engine', 'wasm', 'native'].includes(name)) {
+    found.problems.push(`${at}: ${shown} reuses a Rust stage name`);
+  }
   if (name && found.bun?.name === name) {
     found.problems.push(`${at}: ${shown} reuses the stage name on line ${found.bun.line}`);
   }
@@ -102,7 +125,10 @@ function readFrom(text: string, index: number, found: DockerfilePins): void {
 
 function isStageInstruction(text: string, stage: StageKey | undefined, found: DockerfilePins): boolean {
   const copies = (from: Stage | undefined, paths: string) => from !== undefined && text === `COPY --from=${from.name} ${paths}`;
-  if (stage === 'build') return BUILD_LINES.has(text) || copies(found.bun, '/usr/local/bin/bun /usr/local/bin/bun');
+  if (stage === 'build') {
+    return BUILD_LINES.has(text) || copies(found.bun, '/usr/local/bin/bun /usr/local/bin/bun') ||
+      (found.engine !== undefined && text === COPY_WASM);
+  }
   if (stage === 'runtime') {
     return (
       RUNTIME_LINES.has(text) ||
@@ -128,7 +154,19 @@ function readOtherLine(text: string, at: string, shown: string, found: Dockerfil
 
 export function readDockerfilePins(dockerfile: string): DockerfilePins {
   const found: DockerfilePins = { problems: [] };
-  dockerfile.split('\n').forEach((text, index) => {
+  const lines = dockerfile.split('\n');
+  const engine = lines[0].match(RUST_BASE);
+  if (engine) {
+    found.engine = { line: 1, tag: engine[1], name: 'engine' };
+    RUST_LINES.forEach((required, i) => {
+      if (lines[i + 1] !== required) found.problems.push(`Dockerfile line ${i + 2}: expected "${required}" in the Rust build`);
+    });
+    if (lines.filter(line => line === COPY_WASM).length !== 1) {
+      found.problems.push('Dockerfile: expected one copy of the Wasm module into the build stage');
+    }
+  }
+  lines.forEach((text, index) => {
+    if (engine && index <= RUST_LINES.length) return;
     const at = `Dockerfile line ${index + 1}`;
     const shown = JSON.stringify(text);
     readLineForm(text, at, shown, found.problems);

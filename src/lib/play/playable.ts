@@ -1,6 +1,9 @@
 export interface PlayableGame {
   readonly cells: number[];
   readonly notes: Set<number>[];
+  readonly maxDigit: number;
+  hasProgress(): boolean;
+  hint(): number | null;
   isGiven(index: number): boolean;
   input(index: number, value: number): boolean;
   erase(index: number): boolean;

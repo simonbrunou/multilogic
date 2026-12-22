@@ -1,5 +1,22 @@
 # multilogic
 
+## Start with the player report
+
+In a fresh checkout enter `nix develop`, run `bun install --frozen-lockfile` and `bun run wasm`. Rebuild Wasm after Rust edits or Vitest, replay and the browser will read an older `target/game.wasm`. Install Chromium with `bunx playwright install chromium` for browser work.
+
+For repeated Rust edits, `bun run wasm:edit` uses incremental compilation. Both commands replace the same file. Run `bun run wasm` before a benchmark or release build.
+
+Read the relevant [player contract](docs/agents/domain.md). Reproduce the failure before editing. Add a nearby case that should keep working. Keep the original assertions. Require the named test to fail for the reported reason and pass after the change. A filter that collects no tests can exit successfully.
+
+| Change | Start here | Focused check |
+| --- | --- | --- |
+| Rules, hints, generation or rating | `crates/game/src/<type>.rs`, [seed compatibility](docs/adr/0001-board-identity.md) | `bun run test:unit tests/compat` or `bun run test:unit tests/engine/puzzles/sudoku` |
+| Moves and saves | `crates/game/src/play.rs`, `play/`, `save.rs`, [browser boundary](docs/adr/0002-rust-game.md) | `cargo test --locked --lib` and `bun run test:unit tests/lib` |
+| Worker and fallback | `src/worker/`, `src/lib/puzzle-service.ts` | `bun run test:unit tests/lib/puzzle-service.test.ts` |
+| Grids, language and navigation | `src/lib/components/`, `src/routes/`, [conventions](docs/agents/conventions.md) | `bun run test:browser`, `CI=1 bun run test:e2e` |
+
+Use `bun run replay sudoku daily 2026-12-20 input:0:8 note:1:1` for a deterministic [replay](docs/agents/domain.md#replay). Before delivery run `bun run check:all` and follow [release verification](docs/agents/release.md). Report the failing and passing commands, remaining gaps and any change to stored or shared data. For practice and private trials read [evaluation](docs/agents/evaluation.md).
+
 ## Agent skills
 
 ### Issue tracker
@@ -16,11 +33,11 @@ Single-context: one root `GLOSSARY.md` plus `docs/adr/`. See `docs/agents/domain
 
 ## Conventions
 
-Read `docs/agents/conventions.md` before editing a grid component (`SudokuGrid`, `KakuroGrid`, `TectonicGrid`, `YakusoGrid`, `GrecoBoard`) or fixing a Safari bug: cell ARIA and button roles, Safari-safe grid CSS, and how to report a fix that no check here can run in WebKit.
+Read `docs/agents/conventions.md` before editing a grid component (`SudokuGrid`, `KakuroGrid`, `TectonicGrid`, `YakusoGrid`, `GrecoBoard`) or fixing a Safari bug: cell ARIA and button roles, Safari-safe grid CSS, and how to report browser coverage.
 
 ## Production build
 
-Coolify's `build_pack` setting picks what builds production: `railpack` reads `railpack.json`, `dockerfile` reads `Dockerfile`. Keep both working, since rolling back is a change of that setting. Each runs `bun install --frozen-lockfile`, `bun run pregen` and `bun run build`, then serves `build/` with `bun serve.js` on port 3000, so a change to one of those steps goes in both files. `.dockerignore` applies to both.
+Coolify's `build_pack` setting picks what builds production: `railpack` reads `railpack.json`, `dockerfile` reads `Dockerfile`. Keep both working, since rolling back is a change of that setting. Both compile the engine with `sh scripts/wasm.sh` in the same pinned Rust image and install JS dependencies with `bun install --frozen-lockfile`. Each runs `bun run pregen` and `bun run build`, then serves `build/` with `bun serve.js` on port 3000, so a change to one of those steps goes in both files. `.dockerignore` applies to both.
 
 The Dockerfile's runtime stage runs `apt-get upgrade`, and BuildKit reuses that layer from its cache. When a scan flags a Debian package that a fresh upgrade fixes, set `ARG APT_REFRESH` in the `Dockerfile` to today's date to rebuild it.
 
@@ -52,7 +69,7 @@ After every merge, check whether to wait for `main`'s CI run:
    - The same hash twice means the merge commit holds the files the PR's CI passed, since the PR run checks out the pushed SHA itself. Skip the wait only when step 4 exits 0.
 4. On the same hash, run `bun scripts/check-push-repeats-pr.ts <pushed SHA>` in a checkout with its dependencies installed (`bun install --frozen-lockfile`). The skip holds only while the `push` run on `main` repeats the PR run's jobs and steps, and the script reads the workflows, actions and other tracked files at that SHA for a difference between the two runs. Exit 0 means skip the wait. Any other exit means wait for `main`'s run as step 3 says, even though the hashes match: exit 1 follows the lines that name each difference, exit 2 a git failure, an unknown SHA or a `yaml` package that Bun cannot load. The script's header lists what it reads, the differences this repo keeps on purpose, and what it cannot see.
 
-On a conflict, merge `origin/main` into the branch, resolve it, run `bun install --frozen-lockfile && bun run check && bun run lint && bun run test:coverage && bun run pregen && bun run build`, push, wait for CI on the new head, and check all three conditions again.
+On a conflict, merge `origin/main` into the branch, resolve it, run `bun install --frozen-lockfile && bun run check:rust && bun run wasm && bun run check && bun run lint && bun run test:coverage && bun run pregen && bun run build`, push, wait for CI on the new head, and check all three conditions again.
 
 The user accepts the production deploy that the merge triggers. The site is a static SPA that stores no data on the server.
 

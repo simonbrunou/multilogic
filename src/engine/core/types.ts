@@ -16,14 +16,14 @@ interface AbortLike {
   throwIfAborted?(): void;
 }
 
-/** Engine-internal generate() args. `signal` is created worker-side (never serialised). */
+/** The TypeScript generation adapter checks the caller's signal locally. */
 export interface GenArgs {
   difficulty: Difficulty;
   prng: PRNG;
   signal: AbortLike;
 }
 
-/** Drives the worker fallback chain: compare requested vs achieved difficulty, know the source. */
+/** The resulting board carries its achieved difficulty and source. */
 export interface GenResult<Instance, Solution> {
   instance: Instance;
   solution: Solution | null; // null for construction puzzles

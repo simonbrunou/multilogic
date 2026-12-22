@@ -2,29 +2,48 @@
 // (with a baked fallback bundle), so once the shell + assets are cached it works fully offline.
 //
 // Strategy: precache this build's app shell, hashed assets, static files (incl.
-// puzzles.bundle.json), and prerendered pages; serve them cache-first. For anything else,
-// go to the network and fall back to cache; for a navigation that misses (an offline deep
-// link to a client-rendered route like /play/sudoku) serve the cached app shell so the SPA
-// router can take over. We do NOT skipWaiting — a new build activates on next cold start, so a
-// running session never has its hashed chunks swapped underneath it.
+// puzzles.bundle.json), and prerendered pages. Play and daily links use the cached
+// shell of the active worker even while a new version waits for acceptance.
 
 import { version } from '$app/env';
 import { assets, immutable, prerendered } from '$app/manifest';
 import { self as sw } from '$app/service-worker';
+import { checkGame } from '../bridge/bind';
 
 const CACHE = `ml-cache-${version}`;
 // Manifest paths are relative to the base path (none here: the app is served from the root).
-const PRECACHE = [...immutable, ...assets, ...prerendered].map(({ path }) => `/${path}`);
+const PRECACHE = [...new Set([...immutable, ...assets, ...prerendered].map(({ path }) => `/${path}`))];
+
+async function install() {
+  const cache = await caches.open(CACHE);
+  try {
+    // A failed installation can leave bad bytes in the HTTP cache even
+    // after we delete the new service worker cache.
+    await cache.addAll(PRECACHE.map(path =>
+      path.endsWith('.wasm') ? new Request(path, { cache: 'reload' }) : path
+    ));
+    for (const path of PRECACHE.filter(url => url.endsWith('.wasm'))) {
+      const file = await cache.match(path);
+      if (file?.headers.get('content-type') !== 'application/wasm') {
+        throw new Error('Invalid cached game module');
+      }
+      checkGame(await WebAssembly.compile(await file.arrayBuffer()));
+    }
+  } catch (error) {
+    await caches.delete(CACHE);
+    throw error;
+  }
+}
 
 sw.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(PRECACHE)));
+  event.waitUntil(install());
 });
 
 sw.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
       for (const key of await caches.keys()) {
-        if (key !== CACHE) await caches.delete(key);
+        if (key.startsWith('ml-cache-') && key !== CACHE) await caches.delete(key);
       }
       await sw.clients.claim();
     })()
@@ -50,6 +69,11 @@ sw.addEventListener('fetch', (event) => {
       if (PRECACHE.includes(url.pathname)) {
         const hit = await cache.match(url.pathname);
         if (hit) return hit;
+      }
+
+      if (event.request.mode === 'navigate' && /^\/(?:play|daily)\//.test(url.pathname)) {
+        const shell = await cache.match('/');
+        if (shell) return shell;
       }
 
       try {

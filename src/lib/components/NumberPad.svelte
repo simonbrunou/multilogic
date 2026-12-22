@@ -7,7 +7,7 @@
   // squeezing keys below the 44px touch-target floor.
   const maxw = $derived(keys.length * 58);
 </script>
-<div class="pad" class:note={noteMode} role="group" aria-label={t('aria.pad', { notes: noteMode })} style="--maxw: {maxw}px;">
+<div class={['pad', { note: noteMode }]} role="group" aria-label={t('aria.pad', { notes: noteMode })} style="--maxw: {maxw}px;">
   {#each keys as n (n)}
     <button class="key" onclick={() => onenter(n)}>{n}</button>
   {/each}

@@ -1,5 +1,7 @@
+import { call } from '#game';
+import { seedUnits } from '../engine/core/seed';
 import type { Difficulty, PuzzleType } from '../engine/core/types';
-import type { WorkerRequest, WorkerResponse } from '../worker/protocol';
+import type { CancelRequest, WorkerRequest, WorkerResponse } from '../worker/protocol';
 
 export interface Transport {
   post(req: WorkerRequest): void;
@@ -9,7 +11,7 @@ export interface Transport {
   dispose?(): void;
 }
 
-export interface BakedPuzzle {
+interface BakedPuzzle {
   type: string;
   requested: Difficulty;
   achieved: Difficulty;
@@ -21,25 +23,16 @@ export interface Bundle {
   puzzles: BakedPuzzle[];
 }
 
-interface PuzzleResult {
+export interface PuzzleResult {
   instance: string;
   solution: string;
   achievedDifficulty: Difficulty;
   source: 'live' | 'baked';
 }
 
-export interface ServiceOpts {
+interface ServiceOpts {
   timeoutMs?: number;
   bundle?: Bundle | null;
-}
-
-const RANK: Record<Difficulty, number> = { easy: 1, medium: 2, hard: 3, expert: 4 };
-
-/** Tiny deterministic string hash (engine-free, no Math.random — keeps SSR/replay stable). */
-function hashSeed(s: string): number {
-  let h = 0;
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
-  return h;
 }
 
 export function pickFromBundle(
@@ -49,12 +42,10 @@ export function pickFromBundle(
   seed: string
 ): PuzzleResult | null {
   if (!bundle) return null;
-  const candidates = bundle.puzzles.filter((p) => p.type === puzzle);
-  if (candidates.length === 0) return null;
-  const dist = (p: BakedPuzzle) => Math.abs(RANK[p.achieved] - RANK[difficulty]);
-  const best = candidates.reduce((b, p) => (dist(p) < dist(b) ? p : b), candidates[0]);
-  const close = candidates.filter((p) => dist(p) === dist(best));
-  const pick = close[hashSeed(seed) % close.length];
+  const entries = bundle.puzzles.map(p => [p.type, p.achieved]);
+  const index = call<number | null>('fallback', [entries, puzzle, difficulty, seedUnits(seed)]);
+  if (index === null) return null;
+  const pick = bundle.puzzles[index];
   return { instance: pick.instance, solution: pick.solution, achievedDifficulty: pick.achieved, source: 'baked' };
 }
 
@@ -72,30 +63,57 @@ export function createPuzzleService(transport: Transport, opts: ServiceOpts = {}
     for (const [id, h] of [...pending]) h({ kind: 'error', id, message: 'puzzle worker unavailable' });
   });
 
-  function request(puzzle: PuzzleType, difficulty: Difficulty, seed: string): Promise<PuzzleResult> {
+  function request(puzzle: PuzzleType, difficulty: Difficulty, seed: string, signal?: AbortSignal): Promise<PuzzleResult> {
     const id = nextId++;
-    const timeoutMs = opts.timeoutMs ?? 5000;
     return new Promise<PuzzleResult>((resolve, reject) => {
-      let settled = false;
-      const finish = (fn: () => void) => { if (!settled) { settled = true; pending.delete(id); clearTimeout(timer); fn(); } };
-      const fallbackOr = (rej: () => void) => {
-        const fb = pickFromBundle(opts.bundle, puzzle, difficulty, seed);
-        if (fb) resolve(fb); else rej();
-      };
+      signal?.throwIfAborted();
+
+      function finish() {
+        pending.delete(id);
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
+      }
+
+      function cancel() {
+        finish();
+        const message: CancelRequest = { kind: 'cancel', id };
+        try { transport.post(message); } catch { /* worker already gone */ }
+      }
+
+      function abort() {
+        cancel();
+        reject(signal?.reason);
+      }
+
+      function fallback(error: unknown) {
+        try {
+          const fb = pickFromBundle(opts.bundle, puzzle, difficulty, seed);
+          if (fb) resolve(fb); else reject(error);
+        } catch (e) {
+          reject(e);
+        }
+      }
+
       const timer = setTimeout(() => {
-        finish(() => {
-          transport.post({ kind: 'cancel', id });
-          fallbackOr(() => reject(new Error('generation timed out and no fallback bundle is available')));
-        });
-      }, timeoutMs);
+        cancel();
+        fallback(new Error('generation timed out and no fallback bundle is available'));
+      }, opts.timeoutMs ?? 5000);
+      signal?.addEventListener('abort', abort, { once: true });
       pending.set(id, (res) => {
+        if (res.kind === 'progress') return;
+        finish();
         if (res.kind === 'result') {
-          finish(() => resolve({ instance: res.instance, solution: res.solution, achievedDifficulty: res.achievedDifficulty, source: 'live' }));
-        } else if (res.kind === 'error') {
-          finish(() => fallbackOr(() => reject(new Error(res.message))));
+          resolve({ instance: res.instance, solution: res.solution, achievedDifficulty: res.achievedDifficulty, source: 'live' });
+        } else {
+          fallback(new Error(res.message));
         }
       });
-      transport.post({ kind: 'generate', id, puzzle, difficulty, seed });
+      try {
+        transport.post({ kind: 'generate', id, puzzle, difficulty, seed });
+      } catch (error) {
+        finish();
+        fallback(error);
+      }
     });
   }
 

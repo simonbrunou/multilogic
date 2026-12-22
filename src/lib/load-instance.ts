@@ -1,34 +1,30 @@
-import { createPuzzleService, type Bundle, type Transport } from './puzzle-service';
+import { createPuzzleService, pickFromBundle, type Bundle, type PuzzleResult } from './puzzle-service';
 import { createWorkerTransport } from './worker-transport';
 import type { Difficulty, PuzzleType } from '../engine/core/types';
 
-export interface GeneratedInstance {
-  instance: string;
-  solution: string;
-  achievedDifficulty: Difficulty;
-  source: 'live' | 'baked';
-}
-
-/**
- * Shared puzzle-load path for the play/daily routes: fetch the fallback bundle, spin up a
- * fresh worker transport, and request one instance. `onTransport` hands the caller the
- * transport synchronously (before the network await) so it can dispose/cancel an in-flight
- * generation when the component unmounts.
- */
+/** One worker per board. A failed worker may still have a cached bundle. */
 export async function generateInstance(
   type: PuzzleType,
   difficulty: Difficulty,
   seed: string,
-  opts: { timeoutMs: number; onTransport?: (t: Transport) => void }
-): Promise<GeneratedInstance> {
-  let bundle: Bundle | null;
+  timeoutMs: number,
+  signal: AbortSignal
+): Promise<PuzzleResult> {
+  signal.throwIfAborted();
   try {
-    bundle = await (await fetch('/puzzles.bundle.json')).json();
-  } catch {
-    bundle = null;
+    const transport = createWorkerTransport();
+    try {
+      return await createPuzzleService(transport, { timeoutMs }).request(type, difficulty, seed, signal);
+    } finally {
+      transport.dispose?.();
+    }
+  } catch (error) {
+    signal.throwIfAborted();
+    const response = await fetch('/puzzles.bundle.json', { signal });
+    if (!response.ok) throw error;
+    const bundle: Bundle = await response.json();
+    const baked = pickFromBundle(bundle, type, difficulty, seed);
+    if (!baked) throw error;
+    return baked;
   }
-  const transport = createWorkerTransport();
-  opts.onTransport?.(transport);
-  const svc = createPuzzleService(transport, { timeoutMs: opts.timeoutMs, bundle });
-  return svc.request(type, difficulty, seed);
 }

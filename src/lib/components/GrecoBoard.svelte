@@ -27,25 +27,22 @@
     role="grid"
     aria-label={t('aria.grid', { label: t('puzzle.grecolatin') })}
     style="--n: {store.n}"
-    use:gridKeyboard={{
+    {@attach gridKeyboard({
       cols: store.n,
       total: store.n * store.n,
       focusable: isOpen,
       selected: store.selected,
       onselect: (i) => store.select(i)
-    }}
+    })}
   >
     {#each store.cells as _v, i (i)}
-      {@const digitGiven = store.isDigitGiven(i)}
-      {@const letterGiven = store.isLetterGiven(i)}
-      {@const fullyGiven = digitGiven && letterGiven}
-      {@const partialGiven = (digitGiven || letterGiven) && !fullyGiven}
-      {@const isSelected = store.selected === i}
+      {const digitGiven = $derived(store.isDigitGiven(i))}
+      {const letterGiven = $derived(store.isLetterGiven(i))}
+      {const fullyGiven = $derived(digitGiven && letterGiven)}
+      {const partialGiven = $derived((digitGiven || letterGiven) && !fullyGiven)}
+      {const isSelected = $derived(store.selected === i)}
       <button
-        class="cell"
-        class:given={fullyGiven}
-        class:partial-given={partialGiven}
-        class:selected={isSelected}
+        class={['cell', { given: fullyGiven, 'partial-given': partialGiven, selected: isSelected }]}
         data-cell={i}
         tabindex={i === tabStop ? 0 : -1}
         onclick={() => store.select(i)}
@@ -57,10 +54,10 @@
         })}
         aria-current={isSelected ? 'true' : undefined}
       >
-        <span class="token letter-token" class:given={letterGiven}>
+        <span class={['token letter-token', { given: letterGiven }]}>
           {store.letters[i] >= 0 ? letterChar(store.letters[i]) : ''}
         </span>
-        <span class="token digit-token" class:given={digitGiven}>
+        <span class={['token digit-token', { given: digitGiven }]}>
           {store.digits[i] >= 0 ? String(store.digits[i] + 1) : ''}
         </span>
       </button>
@@ -72,8 +69,7 @@
     <span class="picker-label">{t('greco.letter')}</span>
     {#each Array.from({ length: store.n }, (_, k) => k) as k (k)}
       <button
-        class="let-btn"
-        class:active={selLetter === k}
+        class={['let-btn', { active: selLetter === k }]}
         disabled={selLetterLocked}
         onclick={() => store.setLetter(k)}
         aria-label={t('aria.letter', { char: letterChar(k) })}
@@ -88,8 +84,7 @@
     <span class="picker-label">{t('greco.digit')}</span>
     {#each Array.from({ length: store.n }, (_, k) => k) as k (k)}
       <button
-        class="sym-btn"
-        class:active={selDigit === k}
+        class={['sym-btn', { active: selDigit === k }]}
         disabled={selDigitLocked}
         onclick={() => store.setDigit(k)}
         aria-label={t('aria.digit', { n: k + 1 })}

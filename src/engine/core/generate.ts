@@ -1,41 +1,58 @@
-import type { Difficulty, GenArgs, GenResult } from './types';
-import type { PRNG } from './prng';
+import { call } from '#game';
+import type { Difficulty, GenArgs, GenResult, Hint, MoveResult, PuzzleType, SolveResult } from './types';
+import { advance, type PRNG } from './prng';
 
-const RANK: Record<Difficulty, number> = { easy: 1, medium: 2, hard: 3, expert: 4 };
-
-export interface Generated<Instance, Solution> {
-  instance: Instance;
-  solution: Solution;
+export interface Generated<I, S = number[]> {
+  instance: I;
+  solution: S;
   difficulty: Difficulty;
 }
 
-function toResult<I, S>(g: Generated<I, S>): GenResult<I, S> {
-  return { instance: g.instance, solution: g.solution, achievedDifficulty: g.difficulty, source: 'live' };
+type Outcome<T> = { Ok: T } | { Err: string };
+
+type Build =
+  | { kind: 'rated'; puzzle: PuzzleType }
+  | { kind: 'sudokuCandidate' | 'yakusoCandidate' }
+  | { kind: 'kakuroCandidate' | 'tectonicCandidate'; width: number; height: number }
+  | { kind: 'grecolatin'; order: number };
+
+/** A failed search can also consume draws. Advance before propagating its error. */
+export function build<I, S = number[]>(request: Build, prng: PRNG, band: Difficulty): Generated<I, S> {
+  const result = advance<Outcome<Generated<I, S>>>(prng, 'build', [request, prng.words, band]);
+  if ('Err' in result) throw new Error(result.Err);
+  return result.Ok;
 }
 
-/**
- * Drive a deduction puzzle's difficulty fallback: run `gen` up to `maxAttempts`
- * times, returning the first instance that hits the requested difficulty, else
- * the closest achieved one. Honest `achievedDifficulty` is reported either way.
- * Throws only if generation throws on the final fallback attempt.
- */
-export function generateWithFallback<I, S>(
-  args: GenArgs,
-  gen: (prng: PRNG, difficulty: Difficulty) => Generated<I, S>,
-  maxAttempts = 12
-): GenResult<I, S> {
-  let best: Generated<I, S> | null = null;
-  for (let a = 0; a < maxAttempts; a++) {
-    if (args.signal.aborted) throw new Error('generation aborted');
-    let g: Generated<I, S>;
-    try {
-      g = gen(args.prng, args.difficulty);
-    } catch {
-      continue;
+interface State { cells: number[] }
+interface Move { index: number; value: number }
+
+export function puzzle<I, S>(type: PuzzleType) {
+  return {
+    type,
+    async generate({ prng, difficulty, signal }: GenArgs): Promise<GenResult<I, S>> {
+      if (signal.aborted) throw new Error('generation aborted');
+      const g = build<I, S>({ kind: 'rated', puzzle: type }, prng, difficulty);
+      return { instance: g.instance, solution: g.solution, achievedDifficulty: g.difficulty, source: 'live' };
+    },
+    getHint(instance: I, { cells }: State): Hint | null {
+      return call('hint', [{ type, instance }, cells]);
+    },
+    validateMove(instance: I, _state: State, move: Move): MoveResult {
+      const reason = call<string | null>('invalid', [{ type, instance }, move]);
+      return reason ? { ok: false, reason } : { ok: true };
     }
-    if (g.difficulty === args.difficulty) return toResult(g);
-    const closer = best === null || Math.abs(RANK[g.difficulty] - RANK[args.difficulty]) < Math.abs(RANK[best.difficulty] - RANK[args.difficulty]);
-    if (closer) best = g;
-  }
-  return toResult(best ?? gen(args.prng, args.difficulty));
+  };
+}
+
+export function deduction<I>(type: PuzzleType) {
+  return {
+    ...puzzle<I, number[]>(type),
+    kind: 'deduction' as const,
+    solveComplete(instance: I, limit = 2): SolveResult<number[]> {
+      return call('solve', [{ type, instance }, limit]);
+    },
+    rate(instance: I): Difficulty {
+      return call('rate', { type, instance });
+    }
+  };
 }
