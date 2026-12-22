@@ -461,3 +461,75 @@ for (const { removed, delayed, result } of [
     }
   });
 }
+
+// Both tabs finish while the first player's initial save is still missing.
+// The peer saves and removes a win before the departing tab retries its finish.
+async function pendingWin(page: Page, denied: boolean) {
+  await page.clock.setFixedTime(at(0));
+  await missEvents(page);
+  await delayRevocation(page);
+  await failFirstSave(page, denied);
+  await page.clock.setFixedTime(at(10));
+  await firstThree(page);
+  await enter(page, 29, '2');
+  await drain(page);
+  await expect(page.locator('.solved .time')).toHaveText('Time 0:10');
+}
+
+async function pruneWin(page: Page, peer: Page) {
+  await expect(peer.locator('.solved .time')).toHaveText('Time 0:35');
+  expect(await board(peer, slot)).toMatchObject({ elapsedMs: 35000, solved: true, recorded: true });
+  await peer.clock.setFixedTime(at(86400));
+  await peer.goto('/daily/kakuro');
+  await expect(page.locator('body')).toHaveAttribute('data-deleted', 'yes');
+  await expect(page.locator('body')).toHaveAttribute('data-revoked', 'yes');
+}
+
+for (const timing of ['before departure', 'while the first win waits', 'during a denied read', 'before pagehide']) {
+  test('an unseen daily win counts once when pruned ' + timing, async ({ context, page }) => {
+    const denied = timing === 'during a denied read';
+    const overlap = timing === 'while the first win waits';
+    const hide = timing === 'before pagehide';
+    await pendingWin(page, denied);
+    const holder = await context.newPage();
+    await holder.goto('/');
+    expect(await holder.evaluate(k => localStorage.getItem(k), key)).toBeNull();
+    await page.clock.setFixedTime(at(30));
+    const peer = await context.newPage();
+    if (overlap) await failFirstSave(peer, false);
+    else await peer.goto(url);
+    await firstThree(peer);
+    await page.clock.setFixedTime(at(35));
+    const first = await holdSave(holder);
+    await first.evaluate(lock => lock.acquired);
+    await peer.evaluate(() => { document.body.dataset.retry = 'yes'; });
+    await enter(peer, 29, '2');
+    await expect.poll(() => saveOrder(holder)).toEqual([false]);
+    const last = await holdSave(holder);
+    await expect.poll(() => saveOrder(holder)).toEqual([false, true]);
+    if (overlap) {
+      expect(await holder.evaluate(k => localStorage.getItem(k), key)).toBeNull();
+      await leave(page);
+      await expect.poll(() => saveOrder(holder)).toEqual([false, true, false]);
+    }
+    await first.evaluate(lock => lock.release());
+    await last.evaluate(lock => lock.acquired);
+    if (denied) await leave(page);
+    await pruneWin(page, peer);
+    await page.evaluate(() => { document.body.dataset.retry = 'yes'; });
+    if (hide) await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+    if (timing === 'before departure') await leave(page);
+    await last.evaluate(lock => lock.release());
+    await drain(page);
+    await page.evaluate(() => window.dispatchEvent(new Event('deliver-revocation')));
+    const afterRetry = await page.evaluate(k => localStorage.getItem(k), key);
+    await page.goto(url);
+    await expect(page.getByRole('grid')).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('grid')).toBeVisible();
+    const stats = await page.evaluate(() => JSON.parse(localStorage.getItem('ml:stats')!)['kakuro:daily']);
+    expect(stats).toEqual({ solved: 1, totalMs: 35000, bestMs: 35000 });
+    expect(afterRetry).toBeNull();
+    expect(await board(page, slot)).toMatchObject({ elapsedMs: 0, solved: false, recorded: false });
+  });
+}

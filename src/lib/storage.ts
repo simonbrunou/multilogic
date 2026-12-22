@@ -74,6 +74,10 @@ function withElapsed(save: Snapshot, elapsedMs = 0): Snapshot {
   return elapsedMs > save.elapsedMs ? { ...save, elapsedMs } : save;
 }
 
+function newId() {
+  return crypto.getRandomValues(new Uint32Array(3)).join('.');
+}
+
 // A replay can change the hint count. Display the latest position with
 // the first finish time on a win. Undo hides that result.
 function pendingPosition(failed: Unwritten) {
@@ -114,6 +118,13 @@ export function createStorage(backend: StorageLike) {
 
   function open(slot: string, type: PuzzleType, daily: boolean, observe?: (save: Snapshot) => void) {
     const key = 'ml:game:' + slot;
+    // A peer can create, win and prune this daily before our first write.
+    // In that case both reads of the game itself can return null.
+    function lastPrune() {
+      const value = read<unknown>('ml:pruned:' + slot);
+      return typeof value === 'string' || value === undefined ? value : null;
+    }
+    let atOpen = daily ? lastPrune() : null;
     // Undefined until this tab reads or writes a daily save. Null means
     // an untagged version 3 save, including one written after rollback.
     let session: string | null | undefined;
@@ -135,7 +146,7 @@ export function createStorage(backend: StorageLike) {
     }
 
     function writeBoard(save: Snapshot) {
-      const id = daily && session === undefined ? crypto.getRandomValues(new Uint32Array(3)).join('.') : session;
+      const id = daily && session === undefined ? newId() : session;
       if (!saveGame(slot, save, id ?? undefined)) return false;
       session = id;
       return true;
@@ -172,9 +183,24 @@ export function createStorage(backend: StorageLike) {
       pendingTime = 0;
     }
 
-    function latest() {
+    function recheck() {
       if (state === 'pruned') return null;
-      const saved = readBoard(missing);
+      if (daily) {
+        const now = lastPrune();
+        if (now === undefined) return undefined;
+        // A board read at entry still has its own write checks. With no
+        // readable board or marker we cannot assume a deletion is old.
+        if (atOpen === undefined) atOpen = session === undefined ? null : now;
+        if (now !== atOpen) {
+          retire();
+          return null;
+        }
+      }
+      return readBoard(missing);
+    }
+
+    function latest() {
+      const saved = recheck();
       if (saved) {
         hadSave = true;
         if (state === 'current') observe?.(saved);
@@ -261,8 +287,9 @@ export function createStorage(backend: StorageLike) {
 
     function commit(next: Snapshot, reason: Reason | 'clock', attempt: Attempt = {}): Snapshot | null {
       const { accepted, retrying, time } = attempt;
-      if (state === 'pruned' || (state !== 'current' && reason !== 'new')) return null;
+      if (state !== 'current' && reason !== 'new') return null;
       const stored = latest();
+      if (state === 'pruned') return null;
       if (reason === 'edit' && !retrying) checkQueuedUndo(stored);
       const change = checkpoint(next, reason, stored, attempt);
       if (change === null) return reject(next, stored, retrying);
@@ -426,7 +453,7 @@ export function createStorage(backend: StorageLike) {
         // Remember a peer's daily before waiting for the save lock. If the
         // peer prunes it, both the storage event and lock revocation can
         // arrive after this tab retries its first write.
-        if (reason === 'leave' && daily && session === undefined && readBoard()) hadSave = true;
+        if (reason === 'leave' && daily && session === undefined && recheck()) hadSave = true;
         if (reason === 'new') pendingTime = 0;
         if (reason !== 'leave') sharedWin = undefined;
         const edit = ++issued;
@@ -470,8 +497,14 @@ export function createStorage(backend: StorageLike) {
   function clearGame(slot: string): void {
     const key = 'ml:game:' + slot;
     try {
+      if (!slot.startsWith('daily:')) return backend.removeItem(key);
+      const pruned = 'ml:pruned:' + slot;
+      const id = newId();
+      const marked = write(pruned, id);
       backend.removeItem(key);
-      if (slot.startsWith('daily:')) retireUnsaved(key);
+      // Removing the board can free space for the marker.
+      if (!marked) write(pruned, id);
+      retireUnsaved(key);
     } catch { /* storage disabled */ }
   }
 

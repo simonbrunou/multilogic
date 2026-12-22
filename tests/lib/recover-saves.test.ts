@@ -1097,3 +1097,143 @@ it('a stale clock and pending move cannot change the daily after the tab saw it 
   expect(storage.loadGame(slot)).toEqual(next);
   expect(storage.getStats('sudoku', 'daily').solved).toBe(0);
 });
+
+it.each(['leave', 'edit', 'pagehide', 'fresh game', 'fresh game after two wins', 'unrelated deletion', 'no deletion'])(
+  'checks for deletion even without a single peer notification on %s', async action => {
+    const page = new EventTarget();
+    vi.stubGlobal('window', page);
+    vi.stubGlobal('navigator', {});
+    const { storage, backend, full } = setup();
+    backend.removeItem(key);
+    const play = () => storage.open(slot, 'sudoku', true);
+    const finish = async () => {
+      await play().persist({ ...win, elapsedMs: 35000 }, 'new');
+      storage.clearGame(slot);
+      expect(storage.loadGame(slot)).toBeNull();
+    };
+
+    const repeat = action === 'fresh game after two wins';
+    if (repeat) await finish();
+    const local = play();
+    full.add(key);
+    await local.persist(start, 'new');
+    await local.persist(win, 'edit');
+    expect(local.pendingWin).toBe(true);
+    full.clear();
+
+    const fresh = action.startsWith('fresh game');
+    const retry = action === 'no deletion' || action === 'unrelated deletion';
+    if (action === 'unrelated deletion') {
+      const other = 'daily:sudoku:2026-12-19';
+      storage.saveGame(other, win);
+      storage.clearGame(other);
+    }
+    if (!retry) await finish();
+    if (fresh) await play().persist(start, 'new');
+    if (action === 'pagehide') page.dispatchEvent(new Event('pagehide'));
+    else await local.persist(win, action === 'edit' ? 'edit' : 'leave');
+
+    expect(storage.getStats('sudoku', 'daily')).toEqual(retry ? score : {
+      solved: repeat ? 2 : 1, totalMs: repeat ? 70000 : 35000, bestMs: 35000
+    });
+    expect(storage.loadGame(slot)).toEqual(retry ? { ...win, recorded: true } : fresh ? start : null);
+    expect(local.pruned).toBe(!retry);
+    expect(local.pendingWin).toBe(false);
+  }
+);
+
+it('can save a replay when a prior deletion marker contains unexpected JSON', async () => {
+  const { storage, backend } = setup();
+  backend.removeItem(key);
+  backend.setItem('ml:pruned:' + slot, '{}');
+  const local = storage.open(slot, 'sudoku', true);
+  await local.persist(start, 'new');
+  await local.persist(win, 'edit');
+  expect(storage.loadGame(slot)).toEqual({ ...win, recorded: true });
+  expect(storage.getStats('sudoku', 'daily')).toEqual(score);
+});
+
+it.each(['unchanged', 'deleted'])('requires a readable deletion marker before retrying a first win, %s', async action => {
+  const { storage, backend, unreadable } = setup();
+  storage.clearGame(slot);
+  const local = storage.open(slot, 'sudoku', true);
+  unreadable.add('ml:pruned:' + slot);
+  await local.persist(start, 'new');
+  await local.persist(win, 'edit');
+  expect(backend.getItem(key)).toBeNull();
+  expect(local.pendingWin).toBe(true);
+  if (action === 'deleted') {
+    storage.saveGame(slot, { ...win, recorded: true });
+    storage.clearGame(slot);
+  }
+  unreadable.clear();
+  await local.persist(win, 'leave');
+  expect(storage.loadGame(slot)).toEqual(action === 'deleted' ? null : { ...win, recorded: true });
+  expect(storage.getStats('sudoku', 'daily').solved).toBe(Number(action === 'unchanged'));
+});
+
+it('uses the space released by the board when the deletion marker could not fit', async () => {
+  const { storage, full, backend } = setup();
+  backend.removeItem(key);
+  const local = storage.open(slot, 'sudoku', true);
+  full.add(key);
+  await local.persist(start, 'new');
+  await local.persist(win, 'edit');
+  full.clear();
+  await storage.open(slot, 'sudoku', true).persist({ ...win, elapsedMs: 35000 }, 'new');
+  full.add('ml:pruned:' + slot);
+  const remove = backend.removeItem;
+  backend.removeItem = k => { remove(k); full.clear(); };
+  storage.clearGame(slot);
+  await local.persist(win, 'leave');
+  expect(storage.loadGame(slot)).toBeNull();
+  expect(storage.getStats('sudoku', 'daily')).toEqual({ solved: 1, totalMs: 35000, bestMs: 35000 });
+});
+
+it('protects a fresh daily rewritten by an older client before the departing tab resumes', async () => {
+  const { storage, backend, full } = setup();
+  backend.removeItem(key);
+  const local = storage.open(slot, 'sudoku', true);
+  full.add(key);
+  await local.persist(start, 'new');
+  await local.persist(win, 'edit');
+  full.clear();
+  await storage.open(slot, 'sudoku', true).persist({ ...win, elapsedMs: 35000 }, 'new');
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  vi.stubGlobal('navigator', { locks: { request: (_key: string, commit: () => void) => gate.then(commit) } });
+  const leaving = local.persist(win, 'leave');
+  storage.clearGame(slot);
+  storage.saveGame(slot, start);
+  release();
+  await leaving;
+  expect(storage.getStats('sudoku', 'daily')).toEqual({ solved: 1, totalMs: 35000, bestMs: 35000 });
+  expect(storage.loadGame(slot)).toEqual(start);
+  expect(local.pruned).toBe(true);
+});
+
+it.each(['first game', 'saved replay', 'unseen deletion'])(
+  'rechecks a marker that was unreadable at entry, %s', async action => {
+    const { storage, unreadable, backend } = setup();
+    backend.removeItem(key);
+    if (action === 'saved replay') {
+      storage.clearGame(slot);
+      await storage.open(slot, 'sudoku', true).persist(start, 'new');
+    }
+    unreadable.add('ml:pruned:' + slot);
+    const local = storage.open(slot, 'sudoku', true);
+    if (action !== 'saved replay') await local.persist(start, 'new');
+    await local.persist(win, 'edit');
+    expect(storage.getStats('sudoku', 'daily').solved).toBe(0);
+    if (action === 'unseen deletion') {
+      storage.saveGame(slot, { ...win, recorded: true });
+      storage.clearGame(slot);
+    }
+    unreadable.clear();
+    await local.persist(win, 'leave');
+    const deleted = action === 'unseen deletion';
+    expect(storage.loadGame(slot)).toEqual(deleted ? null : { ...win, recorded: true });
+    expect(storage.getStats('sudoku', 'daily').solved).toBe(Number(!deleted));
+    expect(local.pruned).toBe(deleted);
+  }
+);
