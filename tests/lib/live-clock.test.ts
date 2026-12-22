@@ -208,3 +208,37 @@ it('does not publish a departing timer when the deletion marker becomes readable
   expect(peer.elapsed(0)).toBe(5000);
   leaving.close();
 });
+
+it('keeps waiting for a saved start when only the marker becomes readable', async () => {
+  const prior = liveClock(slot(null), daily, -86400000, true)!;
+  await prior.ready;
+  const peer = liveClock(slot('same'), daily, 0, true)!;
+  await peer.ready;
+  const pending = { ...slot(), pruneMarker: undefined as string | null | undefined };
+  const joined = liveClock(pending, daily, 30000, false)!;
+  await joined.ready;
+  pending.pruneMarker = null;
+  expect(joined.observe(null)).toBe(true);
+  expect(joined.elapsed(0)).toBe(5000);
+  const win = joined.timeAtInput()!;
+  expect(win(undefined)).toBe(0);
+  vi.mocked(Date.now).mockReturnValue(45000);
+  pending.session = 'same';
+  expect(joined.observe(daily)).toBe(true);
+  expect(joined.elapsed(0)).toBe(45000);
+  expect(win('same')).toBe(35000);
+  expect(joined.timeAtInput()).toBeUndefined();
+});
+
+it('keeps watching the unsaved game after a late marker read', async () => {
+  const pending = { ...slot(), pruneMarker: undefined as string | null | undefined };
+  const joined = liveClock(pending, daily, 0, false)!;
+  await joined.ready;
+  pending.pruneMarker = null;
+  joined.observe(null);
+  const peer = liveClock(slot(), daily, 30000, false)!;
+  await peer.ready;
+  expect(peer.elapsed(0)).toBe(35000);
+  retireUnsaved(key);
+  await vi.waitFor(() => expect(pending.retire).toHaveBeenCalledOnce());
+});

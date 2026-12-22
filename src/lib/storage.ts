@@ -54,7 +54,7 @@ export type Board = { type: PuzzleType; instance: string; solution: string };
 type Reason = 'new' | 'edit' | 'leave';
 type Accepted = (elapsedMs: number) => void;
 interface Write { save: Snapshot; count: boolean; existing?: boolean }
-type InputTime = (session: string | null) => number;
+type InputTime = (session: string | null | undefined) => number;
 interface Unwritten {
   accepted?: Accepted;
   time?: InputTime;
@@ -116,7 +116,7 @@ export function createStorage(backend: StorageLike) {
     return write('ml:stats', { ...all, [key]: updated });
   }
 
-  function open(slot: string, type: PuzzleType, daily: boolean, observe?: (save: Snapshot) => void) {
+  function open(slot: string, type: PuzzleType, daily: boolean, observe?: (save: Snapshot | null) => void) {
     const key = 'ml:game:' + slot;
     // A peer can create, win and prune this daily before our first write.
     // In that case both reads of the game itself can return null.
@@ -200,10 +200,14 @@ export function createStorage(backend: StorageLike) {
     }
 
     function latest() {
+      const waiting = atOpen === undefined;
       const saved = recheck();
       if (saved) {
         hadSave = true;
         if (state === 'current') observe?.(saved);
+      } else if (waiting && atOpen === null && session === undefined && state === 'current') {
+        // The clock can share its unsaved start even if writes still fail.
+        observe?.(null);
       }
       return saved;
     }
@@ -235,9 +239,13 @@ export function createStorage(backend: StorageLike) {
       // Another tab can create the same game while the first save fails.
       // Ask Rust to check an edit against the initial position in that case.
       const joining = stored && retrying?.initial;
-      const before = joining ?? (retrying ? retrying.before : seen);
+      // Leaving can extend the peer's clock after a rejected first save.
+      // Never use this fallback to authorize an edit.
+      const departing = daily && reason === 'leave' ? rejectedStart?.initial : null;
+      const before = joining ?? (retrying ? retrying.before : seen ?? departing ?? null);
       const action = joining ? 'join' : reason;
-      const recovered = stored && session !== undefined ? time?.(session) : undefined;
+      // An empty slot can have an earlier unsaved start in another tab.
+      const recovered = daily && stored !== undefined ? time?.(session) : undefined;
       const retryWin = (joining || reason === 'edit') && retrying?.next.solved && next.solved;
       // A denied read can only produce a pending local position. Keep it
       // even if an event announced another tab's first save. A retry must

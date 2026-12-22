@@ -139,6 +139,20 @@ export function liveClock(slot: Slot, save: Snapshot, start: number, resumed: bo
     if (release) publish();
   }
 
+  function syncStart(playing: boolean) {
+    if (session === slot.session && marker === slot.pruneMarker) return;
+    session = slot.session;
+    marker = slot.pruneMarker;
+    if (playing && candidates) start = Math.min(start, match(candidates, session));
+    // The marker can become readable before the game. Keep watching for
+    // deletion and keep the saved starts until we can match the session.
+    if (session !== undefined) {
+      candidates = undefined;
+      stopWatching();
+    }
+    if (joined) publish();
+  }
+
   async function join() {
     if (joined) return;
     joined = true;
@@ -166,26 +180,19 @@ export function liveClock(slot: Slot, save: Snapshot, start: number, resumed: bo
       // arrives after the player finishes or leaves.
       const at = Date.now();
       const local = start;
-      return (id: string | null) => {
+      return (id: Slot['session']) => {
         const since = match(starts, id);
         return since < local ? at - since : 0;
       };
     },
-    observe(saved: Snapshot) {
+    observe(saved: Snapshot | null) {
       // Another edit can still be queued. Count the wait from the first
       // observation of this time, without replacing the local position.
-      if (saved.instance !== save.instance || saved.difficulty !== save.difficulty) return false;
-      if (session !== slot.session || marker !== slot.pruneMarker) {
-        session = slot.session;
-        marker = slot.pruneMarker;
-        if (candidates && !saved.solved && !saved.recorded) start = Math.min(start, match(candidates, session));
-        candidates = undefined;
-        stopWatching();
-        if (joined) publish();
-      }
-      if (saved.solved || saved.recorded) return false;
-      advance(Date.now() - saved.elapsedMs);
-      return true;
+      if (saved && (saved.instance !== save.instance || saved.difficulty !== save.difficulty)) return false;
+      const playing = !saved?.solved && !saved?.recorded;
+      syncStart(playing);
+      if (playing && saved) advance(Date.now() - saved.elapsedMs);
+      return playing;
     },
     elapsed(ms: number) { return Math.max(ms, Date.now() - start); },
     close

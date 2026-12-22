@@ -199,7 +199,8 @@ export function playSession(store: GameStore | GrecoStore, route: () => Route | 
     const link = hash === undefined ? undefined : daily(type, date);
     if (link) storage?.pruneDailies([today, date]);
     const slot: Slot | undefined = storage?.open(link?.slot ?? 'play:' + type, type, !!link, save => {
-      if (active?.slot === slot && clock?.observe(save)) store.advanceClock(save.elapsedMs);
+      if (active?.slot !== slot || !clock?.observe(save)) return;
+      store.advanceClock(save?.elapsedMs ?? clock.elapsed(0));
     });
     active = { type, slot, link };
     const sync = (event: StorageEvent) => {

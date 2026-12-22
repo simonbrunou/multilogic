@@ -1237,3 +1237,73 @@ it.each(['first game', 'saved replay', 'unseen deletion'])(
     expect(local.pruned).toBe(deleted);
   }
 );
+
+it.each(['move', 'win', 'retry', 'pruned'])('recovers unsaved daily time before the first write, %s', async action => {
+  const { storage, unreadable, backend } = setup();
+  backend.removeItem(key);
+  unreadable.add('ml:pruned:' + slot);
+  const local = storage.open(slot, 'sudoku', true);
+  await local.persist(start, 'new');
+  const next = action === 'move' ? move : win;
+  const time = vi.fn(() => 35000);
+  if (action === 'move' || action === 'win') unreadable.clear();
+  await local.persist(next, 'edit', undefined, time);
+  if (unreadable.size) {
+    expect(storage.loadGame(slot)).toBeNull();
+    expect(time).not.toHaveBeenCalled();
+    if (action === 'pruned') storage.clearGame(slot);
+    unreadable.clear();
+    await local.persist({ ...next, elapsedMs: 45000 }, 'leave');
+  }
+  if (action === 'pruned') {
+    expect(storage.loadGame(slot)).toBeNull();
+    expect(time).not.toHaveBeenCalled();
+  } else {
+    expect(time).toHaveBeenCalledExactlyOnceWith(undefined);
+    expect(storage.loadGame(slot)).toEqual({ ...next, elapsedMs: 35000, recorded: next.solved });
+  }
+  expect(storage.getStats('sudoku', 'daily').totalMs).toBe(action === 'retry' || action === 'win' ? 35000 : 0);
+});
+
+it.each(['digit', 'later time', 'win', 'counted Undo', 'replay'])(
+  'checks the peer position on departure after a failed first save, %s', async action => {
+    const { storage, full, backend } = setup();
+    backend.removeItem(key);
+    const local = storage.open(slot, 'sudoku', true);
+    full.add(key);
+    await local.persist({ ...start, notes: [], cells: Array.from(start.instance, Number) }, 'new');
+    full.clear();
+    if (action === 'replay') storage.clearGame(slot);
+    const peer = {
+      ...(action === 'win' ? win : start),
+      recorded: action === 'win' || action === 'counted Undo',
+      elapsedMs: action === 'later time' ? 40000 : 30000
+    };
+    storage.saveGame(slot, peer, 'other');
+    await local.persist({ ...move, elapsedMs: 35000 }, 'leave');
+    expect(storage.loadGame(slot)).toEqual(action === 'digit' ? { ...peer, elapsedMs: 35000 } : peer);
+    expect(JSON.parse(backend.getItem(key)!).session).toBe('other');
+    expect(storage.getStats('sudoku', 'daily').solved).toBe(0);
+  }
+);
+
+it.each(['empty', 'board still denied', 'deleted'])('signals a readable marker on follow, %s', async action => {
+  const { storage, unreadable, backend } = setup();
+  backend.removeItem(key);
+  unreadable.add('ml:pruned:' + slot);
+  const observe = vi.fn();
+  const local = storage.open(slot, 'sudoku', true, observe);
+  await local.persist(start, 'new');
+  const restore = vi.fn();
+  local.follow(restore);
+  expect(observe).not.toHaveBeenCalled();
+  if (action === 'deleted') storage.clearGame(slot);
+  unreadable.clear();
+  if (action === 'board still denied') unreadable.add(key);
+  local.follow(restore);
+  local.follow(restore);
+  expect(restore).not.toHaveBeenCalled();
+  if (action === 'deleted') expect(observe).not.toHaveBeenCalled();
+  else expect(observe).toHaveBeenCalledExactlyOnceWith(null);
+  expect(local.pruned).toBe(action === 'deleted');
+});

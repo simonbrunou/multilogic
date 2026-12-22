@@ -165,7 +165,7 @@ for (const retry of ['Undo', 'pagehide', 'pagehide after Undo', 'pagehide after 
   });
 }
 
-async function failFirstSave(page: Page, denyReads: boolean) {
+async function blockFirstSave(page: Page, denyReads: boolean) {
   await page.addInitScript(({ key, denyReads }) => {
     if (sessionStorage.getItem('tried')) return;
     sessionStorage.setItem('tried', 'yes');
@@ -181,6 +181,10 @@ async function failFirstSave(page: Page, denyReads: boolean) {
     });
     Object.defineProperty(Storage.prototype, method, { value: blocked });
   }, { key, denyReads });
+}
+
+async function failFirstSave(page: Page, denyReads: boolean) {
+  await blockFirstSave(page, denyReads);
   await page.goto(url);
   await expect(page.getByRole('grid')).toBeVisible();
   await expect(page.locator('body')).toHaveAttribute('data-failed', denyReads ? 'getItem' : 'setItem');
@@ -623,3 +627,89 @@ for (const condition of ['two untagged saves', 'a late marker read', 'an unsaved
     expect(stats).toEqual({ solved: 2, bestMs: 5000, totalMs: 40000 });
   });
 }
+
+async function shareUnsavedStart(page: Page, delayed: boolean) {
+  if (!delayed) return failFirstSave(page, false);
+  await denyMarker(page);
+  await blockFirstSave(page, false);
+  await page.goto(url);
+  await expect(page.getByRole('grid')).toBeVisible();
+  await expect(page.locator('body')).toHaveAttribute('data-denied', 'yes');
+  await page.clock.setFixedTime(at(10));
+  await page.evaluate(() => sessionStorage.setItem('allow-marker', 'yes'));
+  await enter(page, 22, '3');
+  await drain(page);
+  await expect(page.locator('body')).toHaveAttribute('data-failed', 'setItem');
+}
+
+for (const recovery of ['starting tab', 'winning move', 'retry on departure', 'no peer']) {
+  test('the first daily save keeps the time after a late marker read, ' + recovery, async ({ context, page }) => {
+    await page.clock.setFixedTime(at(0));
+    if (recovery === 'no peer') await page.goto('/');
+    else await shareUnsavedStart(page, recovery === 'starting tab');
+    await page.clock.setFixedTime(at(30));
+    const winner = await context.newPage();
+    if (recovery === 'starting tab') await failFirstSave(winner, false);
+    else {
+      await denyMarker(winner);
+      await winner.goto(url);
+      await expect(winner.getByRole('grid')).toBeVisible();
+      await expect(winner.locator('body')).toHaveAttribute('data-denied', 'yes');
+    }
+    await winner.clock.setFixedTime(at(35));
+    await firstThree(winner);
+    expect(await page.evaluate(k => localStorage.getItem(k), key)).toBeNull();
+    const allow = () => winner.evaluate(() => {
+      sessionStorage.setItem('allow-marker', 'yes');
+      document.body.dataset.retry = 'yes';
+    });
+    const retry = recovery === 'retry on departure';
+    if (!retry) await allow();
+    await enter(winner, 29, '2');
+    await drain(winner);
+    if (retry) {
+      await expect(winner.locator('.solved .time')).toBeVisible();
+      expect(await page.evaluate(() => localStorage.getItem('ml:stats'))).toBeNull();
+      await winner.clock.setFixedTime(at(45));
+      await allow();
+      await leave(winner);
+      await drain(winner);
+      await winner.goto(url);
+    }
+    const ms = recovery === 'no peer' ? 5000 : 35000;
+    const time = ms === 5000 ? '0:05' : '0:35';
+    await expect(winner.locator('.solved .time')).toHaveText('Time ' + time);
+    expect(await shareWinningTime(winner)).toContain(' · ' + time + ' · ');
+    expect(await board(winner, slot)).toMatchObject({ elapsedMs: ms, solved: true, recorded: true });
+    const stats = await winner.evaluate(() => JSON.parse(localStorage.getItem('ml:stats')!)['kakuro:daily']);
+    expect(stats).toEqual({ solved: 1, totalMs: ms, bestMs: ms });
+    await winner.reload();
+    await expect(winner.locator('.solved .time')).toHaveText('Time ' + time);
+  });
+}
+
+test('leaving an unsaved daily extends the time on a missed peer move', async ({ context, page }) => {
+  await page.clock.setFixedTime(at(0));
+  await missEvents(page);
+  await failFirstSave(page, false);
+  const peer = await context.newPage();
+  await page.clock.setFixedTime(at(30));
+  await peer.goto(url);
+  await enter(peer, 22, '4');
+  await drain(peer);
+  await leave(peer);
+  await drain(peer);
+  const before = await board(peer, slot);
+  expect(before.elapsedMs).toBe(30000);
+  expect(before.cells[22]).toBe(4);
+  await page.clock.setFixedTime(at(35));
+  await expect(page.locator('[data-cell="22"]')).toHaveText('');
+  await expect(page.getByRole('timer')).toContainText('0:35');
+  await page.evaluate(() => { document.body.dataset.retry = 'yes'; });
+  await leave(page);
+  await drain(page);
+  expect(await board(peer, slot)).toEqual({ ...before, elapsedMs: 35000 });
+  await peer.goto(url);
+  await expect(peer.locator('[data-cell="22"]')).toHaveText('4');
+  await expect(peer.getByRole('timer')).toContainText('0:35');
+});
