@@ -1,4 +1,4 @@
-FROM rust:1.99.0-slim-bookworm@sha256:2c3a22f0a5533ea2dd5a16627bc841228151faa2d4de2644ac9987e4a2f1f2fa AS engine
+FROM rust:1.100.1-slim-bookworm@sha256:47145dcd375f5f2a29b245a79009b5a341c6001cf42e9bff5f5e5ab9f4abf16a AS engine
 WORKDIR /app
 RUN rustup target add wasm32-unknown-unknown
 COPY Cargo.toml Cargo.lock ./
