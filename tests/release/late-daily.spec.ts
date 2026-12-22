@@ -533,3 +533,93 @@ for (const timing of ['before departure', 'while the first win waits', 'during a
     expect(await board(page, slot)).toMatchObject({ elapsedMs: 0, solved: false, recorded: false });
   });
 }
+
+// Model a write from a client that saves only version and data.
+async function untagDaily(tab: Page) {
+  await tab.evaluate(k => {
+    const { version, data } = JSON.parse(localStorage.getItem(k)!);
+    localStorage.setItem(k, JSON.stringify({ version, data }));
+  }, key);
+}
+
+async function startPriorDaily(page: Page, writer: Page, unsaved: boolean) {
+  await missEvents(page);
+  if (unsaved) return failFirstSave(page, false);
+  await writer.goto(url);
+  await expect(writer.getByRole('grid')).toBeVisible();
+  await drain(writer);
+  await writer.goto('/');
+  await untagDaily(writer);
+  await page.goto(url);
+  await expect(page.getByRole('grid')).toBeVisible();
+}
+
+async function denyMarker(tab: Page) {
+  await tab.addInitScript(marker => {
+    const read = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (k) {
+      if (this === localStorage && k === marker && !sessionStorage.getItem('allow-marker')) {
+        document.body.dataset.denied = 'yes';
+        throw new DOMException('Unavailable', 'SecurityError');
+      }
+      return read.call(this, k);
+    };
+  }, 'ml:pruned:' + slot);
+}
+
+for (const condition of ['two untagged saves', 'a late marker read', 'an unsaved start without revocation']) {
+  test('two tabs share only the replay time with ' + condition, async ({ context, page }) => {
+    const unsaved = condition === 'an unsaved start without revocation';
+    const denied = condition === 'a late marker read';
+    await page.clock.setFixedTime(at(0));
+    const writer = await context.newPage();
+    await startPriorDaily(page, writer, unsaved);
+    await page.clock.setFixedTime(at(30));
+    await writer.goto(url);
+    await expect(writer.getByRole('grid')).toBeVisible();
+    await page.clock.setFixedTime(at(35));
+    await firstThree(writer);
+    await enter(writer, 29, '2');
+    await drain(writer);
+    await expect(writer.locator('.solved .time')).toHaveText('Time 0:35');
+
+    await page.clock.setFixedTime(at(86400));
+    if (unsaved) await writer.addInitScript(() => {
+      if (sessionStorage.getItem('pruned-without-locks')) return;
+      sessionStorage.setItem('pruned-without-locks', 'yes');
+      Object.defineProperty(navigator, 'locks', { value: undefined });
+    });
+    await writer.goto('/daily/kakuro');
+    await expect(writer.getByRole('grid')).toBeVisible();
+    await expect(page.locator('body')).toHaveAttribute('data-deleted', 'yes');
+
+    await writer.goto('/');
+    await writer.goto(url);
+    await expect(writer.getByRole('grid')).toBeVisible();
+    await drain(writer);
+    await writer.goto('/');
+    if (!unsaved) await untagDaily(writer);
+    const replay = await context.newPage();
+    await replay.goto(url);
+    await expect(replay.getByRole('grid')).toBeVisible();
+    await page.clock.setFixedTime(at(86403));
+    if (denied) await denyMarker(writer);
+    await writer.goto(url);
+    await expect(writer.getByRole('grid')).toBeVisible();
+    await page.clock.setFixedTime(at(86405));
+    await firstThree(writer);
+    if (denied) {
+      await expect(writer.locator('body')).toHaveAttribute('data-denied', 'yes');
+      await writer.evaluate(() => sessionStorage.setItem('allow-marker', 'yes'));
+    }
+    await enter(writer, 29, '2');
+    await drain(writer);
+    await expect(writer.locator('.solved .time')).toHaveText('Time 0:05');
+    expect(await shareWinningTime(writer)).toContain(' · 0:05 · ');
+    await writer.reload();
+    await expect(writer.locator('.solved .time')).toHaveText('Time 0:05');
+    expect(await board(writer, slot)).toMatchObject({ elapsedMs: 5000, recorded: true, solved: true });
+    const stats = await writer.evaluate(() => JSON.parse(localStorage.getItem('ml:stats')!)['kakuro:daily']);
+    expect(stats).toEqual({ solved: 2, bestMs: 5000, totalMs: 40000 });
+  });
+}

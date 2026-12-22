@@ -7,7 +7,7 @@ const daily: SavedGame = JSON.parse(readFileSync('tests/compat/saves.json', 'utf
 const key = 'test:daily-clock:sudoku';
 
 function slot(session?: string | null) {
-  return { key, session, retire: vi.fn() };
+  return { key, session, pruneMarker: null, retire: vi.fn() };
 }
 
 // Each case gets its own EventTarget. The Node runtime provides Web Locks.
@@ -128,4 +128,83 @@ it('stops sharing a departing timer but still retires its pending save on deleti
   retireUnsaved(key);
   await vi.waitFor(() => expect(prior.retire).toHaveBeenCalledOnce());
   active.close();
+});
+
+it.each([
+  { prior: null, current: 'one', label: 'a first deletion' },
+  { prior: 'one', current: 'two', label: 'a later deletion' },
+  { prior: null, current: undefined, label: 'an unreadable marker' }
+])('separates untagged daily clocks after $label', async ({ prior, current }) => {
+  const previous = liveClock({ ...slot(null), pruneMarker: prior }, daily, -86400000, true)!;
+  await previous.ready;
+  const replay = liveClock({ ...slot(null), pruneMarker: current }, daily, 0, true)!;
+  await replay.ready;
+  expect(replay.elapsed(0)).toBe(35000);
+  const peer = liveClock({ ...slot(null), pruneMarker: current }, daily, 30000, true)!;
+  await peer.ready;
+  const ms = current ? 35000 : 5000;
+  expect(peer.elapsed(0)).toBe(ms);
+
+  const pending = { ...slot(), pruneMarker: current };
+  const unreadable = liveClock(pending, daily, 30000, false)!;
+  await unreadable.ready;
+  const atInput = unreadable.timeAtInput()!;
+  pending.session = null;
+  expect(unreadable.observe(daily)).toBe(true);
+  expect(unreadable.elapsed(0)).toBe(ms);
+  expect(atInput(null)).toBe(current ? 35000 : 0);
+});
+
+it('keeps an untagged replay separate from a session named like its deletion marker', async () => {
+  const old = liveClock(slot('same'), daily, -86400000, true)!;
+  await old.ready;
+  const next = liveClock({ ...slot(null), pruneMarker: 'same' }, daily, 30000, true)!;
+  await next.ready;
+  expect(next.elapsed(0)).toBe(5000);
+});
+
+it.each([null, 'again'])('matches a late marker %s to the replay at input time', async marker => {
+  const previous = liveClock({ ...slot(null), pruneMarker: 'old' }, daily, -86400000, true)!;
+  await previous.ready;
+  const replay = liveClock({ ...slot(null), pruneMarker: marker }, daily, 0, true)!;
+  await replay.ready;
+  const pending = { ...slot(null), pruneMarker: undefined as string | null | undefined };
+  const peer = liveClock(pending, daily, 30000, true)!;
+  await peer.ready;
+  expect(peer.elapsed(0)).toBe(5000);
+  const atInput = peer.timeAtInput()!;
+  vi.mocked(Date.now).mockReturnValue(45000);
+  pending.pruneMarker = marker;
+  expect(peer.observe(daily)).toBe(true);
+  expect(peer.elapsed(0)).toBe(45000);
+  expect(atInput(null)).toBe(35000);
+  replay.close();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const next = liveClock({ ...slot(null), pruneMarker: marker }, daily, 42000, true)!;
+  await next.ready;
+  expect(next.elapsed(0)).toBe(45000);
+});
+
+it('matches unsaved starts on the same side of a deletion even if revocation fails', async () => {
+  const previous = liveClock(slot(), daily, -86400000, false)!;
+  await previous.ready;
+  const replay = liveClock({ ...slot(), pruneMarker: 'new' }, daily, 0, false)!;
+  await replay.ready;
+  expect(replay.elapsed(0)).toBe(35000);
+  const peer = liveClock({ ...slot('tag'), pruneMarker: 'new' }, daily, 30000, true)!;
+  await peer.ready;
+  expect(peer.elapsed(0)).toBe(35000);
+});
+
+it('does not publish a departing timer when the deletion marker becomes readable', async () => {
+  const pending = { ...slot(null), pruneMarker: undefined as string | undefined };
+  const leaving = liveClock(pending, daily, 0, true)!;
+  await leaving.ready;
+  leaving.depart();
+  pending.pruneMarker = 'new';
+  expect(leaving.observe(daily)).toBe(true);
+  const peer = liveClock({ ...slot(null), pruneMarker: 'new' }, daily, 30000, true)!;
+  await peer.ready;
+  expect(peer.elapsed(0)).toBe(5000);
+  leaving.close();
 });

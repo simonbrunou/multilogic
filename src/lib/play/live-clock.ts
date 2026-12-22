@@ -1,6 +1,11 @@
 import type { Snapshot } from '../storage';
 
-type Slot = { key: string; readonly session: string | null | undefined; retire(): void };
+type Slot = {
+  key: string;
+  readonly session: string | null | undefined;
+  readonly pruneMarker: string | null | undefined;
+  retire(): void;
+};
 
 const unsavedKey = (key: string) => 'ml:unsaved:' + key;
 
@@ -29,17 +34,16 @@ function hasStart(held: LockInfo[], key: string, clientId?: string) {
   return clientId && held.some(lock => lock.name === unsavedKey(key) && lock.clientId === clientId);
 }
 
-function activeStarts(held: LockInfo[], key: string, unsaved?: string) {
-  const starts = new Map<string, number>();
+function earliest(held: LockInfo[], prefix?: string, unsavedSlot?: string) {
+  let first = Infinity;
+  if (!prefix) return first;
   for (const { name, clientId } of held) {
-    if (!name?.startsWith('ml:playing:')) continue;
-    const end = name.lastIndexOf(':') + 1;
-    const prefix = name.slice(0, end);
-    if (prefix === unsaved && !hasStart(held, key, clientId)) continue;
-    const since = Number(name.slice(end));
-    if (Number.isSafeInteger(since)) starts.set(prefix, Math.min(starts.get(prefix) ?? since, since));
+    if (!name?.startsWith(prefix)) continue;
+    if (unsavedSlot && !hasStart(held, unsavedSlot, clientId)) continue;
+    const since = Number(name.slice(prefix.length));
+    if (Number.isSafeInteger(since)) first = Math.min(first, since);
   }
-  return starts;
+  return first;
 }
 
 // A returning tab can win before another page receives a storage event.
@@ -48,18 +52,35 @@ export function liveClock(slot: Slot, save: Snapshot, start: number, resumed: bo
   if (save.solved || save.recorded) return;
   const daily = save.difficulty === 'daily';
   const board = [slot.key, save.difficulty, save.instance];
-  // Keep the original key for free play and untagged saves. An empty
-  // fourth field denotes a daily that has yet to find or write its save.
-  function prefix(id: string | null | undefined) {
-    const parts = daily && id !== null ? [...board, id ?? ''] : board;
-    return 'ml:playing:' + JSON.stringify(parts) + ':';
-  }
   let session = slot.session;
+  let marker = slot.pruneMarker;
+  let joined = false;
   let release: (() => void) | undefined;
   let unwatch: (() => void) | undefined;
-  let candidates: Map<string, number> | undefined;
+  let candidates: LockInfo[] | undefined;
+
+  // An older client can drop a session ID. An unsaved tab has none yet.
+  // Match these starts by the last deletion, even if revocation failed.
+  function prefix(id: Slot['session']) {
+    const parts: (string | null)[] = [...board];
+    if (daily && typeof id === 'string') parts.push(id);
+    else if (daily) {
+      const last = slot.pruneMarker;
+      if (last === undefined) return;
+      if (last !== null) parts.push(id === null ? null : '', last);
+      else if (id === undefined) parts.push('');
+    }
+    return 'ml:playing:' + JSON.stringify(parts) + ':';
+  }
+
+  function match(held: LockInfo[], id: Slot['session']) {
+    if (!daily) return earliest(held, prefix(id));
+    const unsaved = earliest(held, prefix(undefined), slot.key);
+    return id === undefined ? unsaved : Math.min(unsaved, earliest(held, prefix(id)));
+  }
 
   function stopPublishing() {
+    joined = false;
     release?.();
     release = undefined;
   }
@@ -102,9 +123,11 @@ export function liveClock(slot: Slot, save: Snapshot, start: number, resumed: bo
       if (!locks) return;
       if (daily && session === undefined && !unwatch) watch();
       if (!locks.query) return;
+      const name = prefix(session);
+      if (!name) return;
       let end!: () => void;
       const untilLeave = new Promise<void>(resolve => { end = resolve; });
-      void locks.request(prefix(session) + start, { mode: 'shared' }, () => untilLeave).catch(() => {});
+      void locks.request(name + start, { mode: 'shared' }, () => untilLeave).catch(() => {});
       release?.();
       release = end;
     } catch { /* Denied locks leave the ordinary save and storage events in use. */ }
@@ -117,19 +140,16 @@ export function liveClock(slot: Slot, save: Snapshot, start: number, resumed: bo
   }
 
   async function join() {
-    if (release) return;
+    if (joined) return;
+    joined = true;
     publish();
-    if ((!daily && !resumed) || !release) return;
+    if (!daily && !resumed) return;
     try {
       const held = (await navigator.locks.query()).held ?? [];
-      if (!release) return;
-      const unsaved = daily ? prefix(undefined) : undefined;
-      const starts = activeStarts(held, slot.key, unsaved);
-      // A denied read can leave this tab without the ID of an open daily.
-      // Keep other starts separate until the first successful read.
-      if (daily && session === undefined) candidates = starts;
-      advance(starts.get(prefix(session)) ?? start);
-      if (unsaved) advance(starts.get(unsaved) ?? start);
+      if (!joined) return;
+      // Revisit this snapshot if a denied read hid the session or marker.
+      if (daily && (session === undefined || marker === undefined)) candidates = held;
+      advance(match(held, session));
     } catch { /* Listing locks can be unavailable even when requests work. */ }
   }
 
@@ -145,18 +165,23 @@ export function liveClock(slot: Slot, save: Snapshot, start: number, resumed: bo
       // Use the time of this action even if the first readable save
       // arrives after the player finishes or leaves.
       const at = Date.now();
-      return (id: string | null) => at - (starts.get(prefix(id)) ?? at);
+      const local = start;
+      return (id: string | null) => {
+        const since = match(starts, id);
+        return since < local ? at - since : 0;
+      };
     },
     observe(saved: Snapshot) {
       // Another edit can still be queued. Count the wait from the first
       // observation of this time, without replacing the local position.
       if (saved.instance !== save.instance || saved.difficulty !== save.difficulty) return false;
-      if (session !== slot.session) {
+      if (session !== slot.session || marker !== slot.pruneMarker) {
         session = slot.session;
-        if (!saved.solved && !saved.recorded) start = Math.min(start, candidates?.get(prefix(session)) ?? start);
+        marker = slot.pruneMarker;
+        if (candidates && !saved.solved && !saved.recorded) start = Math.min(start, match(candidates, session));
         candidates = undefined;
         stopWatching();
-        if (release) publish();
+        if (joined) publish();
       }
       if (saved.solved || saved.recorded) return false;
       advance(Date.now() - saved.elapsedMs);

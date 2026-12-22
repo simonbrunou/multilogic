@@ -387,6 +387,7 @@ export function createStorage(backend: StorageLike) {
 
     return {
       key,
+      get pruneMarker() { return atOpen; },
       retire,
       correctClock,
       changed(event: StorageEvent) {
