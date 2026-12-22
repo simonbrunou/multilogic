@@ -33,7 +33,11 @@ function setup(blocked?: (data: SavedGame) => boolean) {
   return { storage, full, unreadable, session, backend };
 }
 
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => {
+  // Release the save markers before their window disappears.
+  globalThis.window?.dispatchEvent(new Event('pagehide'));
+  vi.unstubAllGlobals();
+});
 
 it('ignores a Tectonic digit and its clock outside the selected region', () => {
   const { storage } = setup();
