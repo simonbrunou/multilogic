@@ -386,11 +386,33 @@ for (const action of ['Redo', 'a new digit', 'a digit after queued Redo', 'depar
   });
 }
 
-for (const removed of [true, false]) {
-  const result = removed ? 'keeps a pruned slot empty' : 'saves the unfinished board';
+// Let the browser revoke the real lock. Deliver its rejection to the
+// departing tab only after that tab has had a chance to write.
+async function delayRevocation(tab: Page) {
+  await tab.addInitScript(key => {
+    navigator.locks.request = new Proxy(navigator.locks.request, {
+      apply(request, receiver, args) {
+        const pending = Reflect.apply(request, receiver, args) as Promise<unknown>;
+        if (args[0] !== 'ml:unsaved:' + key) return pending;
+        return pending.catch(async error => {
+          document.body.dataset.revoked = 'yes';
+          await new Promise<void>(resolve => window.addEventListener('deliver-revocation', () => resolve(), { once: true }));
+          throw error;
+        });
+      }
+    });
+  }, key);
+}
+
+for (const { removed, delayed, result } of [
+  { removed: true, delayed: false, result: 'keeps a pruned slot empty' },
+  { removed: false, delayed: false, result: 'saves the unfinished board' },
+  { removed: true, delayed: true, result: 'keeps a pruned slot empty before lock revocation arrives' }
+]) {
   test('leaving an unsaved daily while writes are queued ' + result, async ({ context, page }) => {
     await page.clock.setFixedTime(at(0));
     await missEvents(page);
+    if (delayed) await delayRevocation(page);
     await page.addInitScript(key => {
       const put = Storage.prototype.setItem;
       Storage.prototype.setItem = function (k, value) {
@@ -425,9 +447,11 @@ for (const removed of [true, false]) {
       await peer.clock.setFixedTime(at(86400));
       await peer.goto('/daily/kakuro');
       await expect(page.locator('body')).toHaveAttribute('data-deleted', 'yes');
+      if (delayed) await expect(page.locator('body')).toHaveAttribute('data-revoked', 'yes');
     }
     await gate.evaluate(lock => lock.release());
     await drain(page);
+    if (delayed) await page.evaluate(() => window.dispatchEvent(new Event('deliver-revocation')));
     if (removed) {
       expect(await page.evaluate(k => localStorage.getItem(k), key)).toBeNull();
       const stats = await page.evaluate(() => JSON.parse(localStorage.getItem('ml:stats')!)['kakuro:daily']);

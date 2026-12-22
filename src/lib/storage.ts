@@ -423,6 +423,10 @@ export function createStorage(backend: StorageLike) {
         if (elapsedMs !== undefined) correctClock(elapsedMs);
       },
       async persist(next: Snapshot, reason: Reason, accepted?: Accepted, time?: InputTime) {
+        // Remember a peer's daily before waiting for the save lock. If the
+        // peer prunes it, both the storage event and lock revocation can
+        // arrive after this tab retries its first write.
+        if (reason === 'leave' && daily && session === undefined && readBoard()) hadSave = true;
         if (reason === 'new') pendingTime = 0;
         if (reason !== 'leave') sharedWin = undefined;
         const edit = ++issued;

@@ -993,6 +993,39 @@ it.each(['unfinished', 'finished', 'queued'])('a pruned peer win stays deleted w
   expect(storage.loadGame(slot)).toBeNull();
 });
 
+it.each(['pruned', 'reopened', 'never saved'])(
+  'rechecks a daily on queued departure before notifications arrive, %s', async action => {
+    const { storage, backend, full } = setup();
+    storage.clearGame(slot);
+    const local = storage.open(slot, 'sudoku', true);
+    full.add(key);
+    await local.persist(start, 'new');
+    full.clear();
+    if (action !== 'never saved') {
+      await storage.open(slot, 'sudoku', true).persist({ ...win, elapsedMs: 30000 }, 'new');
+      expect(storage.loadGame(slot)).toMatchObject({ solved: true, recorded: true });
+    }
+
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vi.stubGlobal('navigator', { locks: { request: (_key: string, commit: () => void) => gate.then(commit) } });
+    const last = { ...start, elapsedMs: 35000 };
+    const leaving = local.persist(last, 'leave');
+    if (action !== 'never saved') backend.removeItem(key);
+    if (action === 'reopened') storage.saveGame(slot, start, 'fresh');
+    release();
+    await leaving;
+
+    if (action === 'never saved') {
+      expect(storage.loadGame(slot)).toEqual(last);
+      expect(storage.getStats('sudoku', 'daily').solved).toBe(0);
+    } else {
+      expect(storage.loadGame(slot)).toEqual(action === 'pruned' ? null : start);
+      expect(storage.getStats('sudoku', 'daily')).toEqual({ solved: 1, totalMs: 30000, bestMs: 30000 });
+    }
+  }
+);
+
 it.each(['read', 'write then same move', 'write then later move', 'peer move', 'peer win'])(
   'rechecks the prior save on a repeated board after storage failure, %s', async action => {
     const { storage, full, unreadable } = setup();
