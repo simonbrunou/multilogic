@@ -45,6 +45,10 @@ echo '{"verdict":"${verdict}"}'
       expect(stale.status).toBe(2);
       expect(stale.stderr).toContain('bun install --frozen-lockfile');
       expect(run(command, '').status).toBe(0);
+      writeFileSync(join(bin, 'fallow'), cli('3.59.1', 'fail'));
+      const noFloor = run(command, '');
+      expect(noFloor.status).toBe(2);
+      expect(noFloor.stderr).toContain('blocked by fallow 3.59.1 at node_modules/.bin/fallow');
     } finally {
       rmSync(root, { force: true, recursive: true });
     }
