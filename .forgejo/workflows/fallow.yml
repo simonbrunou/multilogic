@@ -38,9 +38,8 @@ jobs:
 
       - name: Fallow audit
         # bunx resolves the version-matched binary from bun.lock (the same
-        # fallow the repo is configured against). --fail-on-issues exits 1
-        # when the PR introduces dead code, over-threshold complexity, or new
-        # duplication.
+        # fallow the repo is configured against). Fail on new blocking
+        # findings. Keep inherited findings visible without blocking the PR.
         env:
           BASE_REF: ${{ github.base_ref }}
-        run: bunx fallow audit --changed-since "origin/${BASE_REF}" --fail-on-issues --quiet
+        run: bunx fallow audit --changed-since "origin/${BASE_REF}" --fail-on-findings --quiet
