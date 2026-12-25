@@ -29,7 +29,7 @@
         else null;
     in {
       devShells.x86_64-linux.default = lib.warnIf (bunWarning != null) bunWarning (pkgs.mkShell {
-        packages = with pkgs; [ nodejs_26 bun cargo rustc clippy rustfmt lld ];
+        packages = with pkgs; [ nodejs_26 bun jq cargo rustc clippy rustfmt lld ];
         CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_LINKER = "wasm-ld";
       });
     };
