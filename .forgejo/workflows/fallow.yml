@@ -1,9 +1,7 @@
 name: fallow
 
-# PR quality gate: runs `fallow audit` (dead code + complexity + duplication)
-# scoped to the files changed by the pull request. With gate "new-only"
-# (set in .fallowrc.json), only findings the PR *introduces* fail the build;
-# pre-existing findings in touched files are reported but don't block.
+# The new-only gate in .fallowrc.json checks what the PR introduces.
+# Leave warnings advisory as in v3. In v4 --fail-on-findings promotes them.
 
 on:
   pull_request:
@@ -38,8 +36,7 @@ jobs:
 
       - name: Fallow audit
         # bunx resolves the version-matched binary from bun.lock (the same
-        # fallow the repo is configured against). Fail on new blocking
-        # findings. Keep inherited findings visible without blocking the PR.
+        # fallow the repo is configured against).
         env:
           BASE_REF: ${{ github.base_ref }}
-        run: bunx fallow audit --changed-since "origin/${BASE_REF}" --fail-on-findings --quiet
+        run: bunx fallow audit --changed-since "origin/${BASE_REF}" --quiet
