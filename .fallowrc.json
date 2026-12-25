@@ -39,7 +39,7 @@
     ]
   },
 
-  // Keep the v3 error levels for checks that v4 treats as warnings.
+  // Keep the project’s v3 rule levels when upgrading to Fallow 4.
   "rules": {
     "unused-file": "error",
     "unused-export": "error",
