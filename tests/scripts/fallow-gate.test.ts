@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 
 it.each(['git commit -m test', 'git push'])(
-  'uses the project Fallow for %s even with an older CLI on PATH',
+  'uses a compatible Fallow for %s and prefers the project copy',
   (command) => {
     const root = mkdtempSync(join(tmpdir(), 'fallow gate-'));
     try {
@@ -22,10 +22,10 @@ echo '{"verdict":"${verdict}"}'
 `;
       writeFileSync(join(root, 'fallow'), cli('3.59.1', 'pass'), { mode: 0o755 });
       writeFileSync(join(bin, 'fallow'), cli('4.0.1', 'fail'), { mode: 0o755 });
-      const run = (cmd: string) =>
+      const run = (cmd: string, minimum?: string) =>
         spawnSync('bash', [gate], {
           cwd: hooks,
-          env: { ...process.env, PATH: `${root}:${process.env.PATH}`, FALLOW_GATE_MIN_VERSION: '' },
+          env: { ...process.env, PATH: `${root}:${process.env.PATH}`, FALLOW_GATE_MIN_VERSION: minimum },
           input: JSON.stringify({ tool_input: { command: cmd } }),
           encoding: 'utf8'
         });
@@ -33,8 +33,18 @@ echo '{"verdict":"${verdict}"}'
       const result = run(command);
       expect(result.status, result.stderr).toBe(2);
       expect(result.stderr).toContain('blocked by fallow 4.0.1 at node_modules/.bin/fallow');
+      writeFileSync(join(root, 'fallow'), cli('4.0.1', 'fail'));
       writeFileSync(join(bin, 'fallow'), cli('4.0.1', 'pass'));
       expect(run(command).status).toBe(0);
+      writeFileSync(join(bin, 'fallow'), cli('3.59.1', 'pass'));
+      const fallback = run(command, '4.0.1');
+      expect(fallback.status).toBe(2);
+      expect(fallback.stderr).toContain(`blocked by fallow 4.0.1 at ${root}/fallow`);
+      writeFileSync(join(root, 'fallow'), cli('3.59.1', 'pass'));
+      const stale = run(command);
+      expect(stale.status).toBe(2);
+      expect(stale.stderr).toContain('bun install --frozen-lockfile');
+      expect(run(command, '').status).toBe(0);
     } finally {
       rmSync(root, { force: true, recursive: true });
     }
