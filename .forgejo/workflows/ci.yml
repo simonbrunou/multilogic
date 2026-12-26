@@ -74,7 +74,7 @@ jobs:
             sleep 30
           done
       - name: Install Chromium
-        run: bunx playwright install chromium
+        run: bunx playwright install --only-shell chromium
       - name: Component tests (Vitest browser mode)
         run: bun run test:browser
       - name: Development server (Chromium)
@@ -84,4 +84,5 @@ jobs:
       - name: Build static SPA and run E2E (Playwright)
         run: CI=1 bun run test:e2e
       - name: Packaged app (Chromium)
-        run: bun run test:release
+        # Each file uses the same read-only static build and fresh browser contexts.
+        run: bun run test:release --workers=4
