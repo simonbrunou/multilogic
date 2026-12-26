@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   verify:
-    name: check · lint · unit · build
+    name: check · lint · unit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,7 +37,6 @@ jobs:
           node-version-file: .nvmrc
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - run: bun install --frozen-lockfile
-      - run: bun run prepare # svelte-kit sync — generates $lib aliases + tsconfig
       - name: Check native game and export Wasm
         run: |
           docker buildx build --target native --output=type=cacheonly --progress=plain .
@@ -48,8 +47,6 @@ jobs:
         run: bun run lint
       - name: Unit tests + coverage
         run: bun run test:coverage
-      - name: Build (static SPA)
-        run: bun run pregen && bun run build
 
   browser-e2e:
     name: component + e2e tests
@@ -82,7 +79,9 @@ jobs:
         run: bun run test:browser
       - name: Development server (Chromium)
         run: bun run test:dev
-      - name: E2E (Playwright)
-        run: bun run test:e2e
+      # Playwright builds the static site before starting preview. The packaged
+      # tests below serve that same build. CI disables preview server reuse.
+      - name: Build static SPA and run E2E (Playwright)
+        run: CI=1 bun run test:e2e
       - name: Packaged app (Chromium)
         run: bun run test:release
