@@ -43,6 +43,34 @@ test('serves the packaged entry point and version 4 bundle', async ({ request })
   );
 });
 
+test('revalidates packaged PNGs by content', async ({ request }) => {
+  const url = '/icon-192.png';
+  const headers = { 'Accept-Encoding': 'identity' };
+  const icon = await request.get(url, { headers });
+  expect(icon.status()).toBe(200);
+  expect(icon.headers()['content-type']).toBe('image/png');
+  const bytes = await icon.body();
+  const tag = `W/"${createHash('sha256').update(bytes).digest('base64url')}"`;
+  expect(icon.headers().etag).toBe(tag);
+
+  const get = (value: string) => request.get(url, { headers: { ...headers, 'If-None-Match': value } });
+  for (const value of [tag, `"old,tag", ${tag.slice(2)}`, `, "old", , ${tag},`]) {
+    const cached = await get(value);
+    expect(cached.status()).toBe(304);
+    expect(cached.headers()).toMatchObject({ etag: tag, 'cache-control': 'no-cache' });
+    expect(await cached.body()).toHaveLength(0);
+  }
+  const head = await request.head(url, { headers: { ...headers, 'If-None-Match': '*' } });
+  expect(head.status()).toBe(304);
+  expect(head.headers().etag).toBe(tag);
+
+  for (const value of ['W/"stale"', `${tag}, "unterminated`, `${tag}, , invalid`]) {
+    const response = await get(value);
+    expect(response.status()).toBe(200);
+    expect((await response.body()).equals(bytes)).toBe(true);
+  }
+});
+
 test.describe('cold start', () => {
   test.use({ serviceWorkers: 'block' });
 
